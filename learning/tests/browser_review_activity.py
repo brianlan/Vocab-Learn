@@ -2,8 +2,9 @@
 
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chromium python -m unittest learning.tests.browser_review_activity
 Requires the optional Playwright Python installation and a Chromium browser, not a running app/database.
-The rendered partial and the legend/threshold source are the real production files; the activity payload
-is a fixture, because the aggregation itself is covered by learning.tests.test_review_activity.
+The calendar payload comes from the real `annual_review_activity` module with its aggregation query
+stubbed at the queryset seam, so the page under test uses the production layout and thresholds; the
+SQL-side contract lives in learning.tests.test_review_activity.
 """
 import datetime as dt
 import os
@@ -29,35 +30,35 @@ if not settings.configured:
 django.setup()
 
 from django.template import Context, Template  # noqa: E402
-from learning.review_activity import LEGEND, level_for  # noqa: E402
+from learning import review_activity  # noqa: E402
 
 TODAY = dt.date(2026, 11, 29)
 COUNTS = {dt.date(2025, 11, 30): 3, dt.date(2026, 6, 15): 61, dt.date(2026, 11, 28): 5}
 
 
+class _FixedRows:
+    """Stub of the ScoredReview queryset seam, ending in (date, count) aggregate rows."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def filter(self, **_):
+        return self
+
+    def values_list(self, *_, **__):
+        return self
+
+    def annotate(self, *_, **__):
+        return iter(self.rows)
+
+
 def fixture_activity():
-    first = TODAY - dt.timedelta(days=364)
-    day = first - dt.timedelta(days=first.weekday())
-    weeks, week_months, total = [], [], 0
-    while day <= TODAY:
-        row = []
-        for _ in range(7):
-            if first <= day <= TODAY:
-                count = COUNTS.get(day, 0)
-                total += count
-                row.append({"date": day, "count": count, "level": level_for(count)})
-            else:
-                row.append(None)
-            day += dt.timedelta(days=1)
-        weeks.append(row)
-        week_months.append(next(cell["date"].strftime("%b") for cell in row if cell))
-    months = []
-    for column, label in enumerate(week_months):
-        if months and months[-1]["label"] == label:
-            months[-1]["span"] += 1
-        else:
-            months.append({"start": column + 1, "span": 1, "label": label})
-    return {"total": total, "weeks": weeks, "months": months, "legend": LEGEND}
+    seam = review_activity.ScoredReview
+    review_activity.ScoredReview = type("ScoredReview", (), {"objects": _FixedRows(list(COUNTS.items()))})
+    try:
+        return review_activity.annual_review_activity(user=None, today=TODAY)
+    finally:
+        review_activity.ScoredReview = seam
 
 
 PAGE = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"

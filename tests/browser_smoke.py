@@ -484,7 +484,10 @@ def run(options):
         page.evaluate("document.getElementById('review-activity').scrollLeft=0")
         older=page.locator("#review-activity .activity-cell[data-date]").first
         older.scroll_into_view_if_needed(); older.tap()
-        assert older.get_attribute("data-date") in page.locator(".activity-tip").inner_text()
+        year,month,day=(int(part) for part in older.get_attribute("data-date").split("-"))
+        # The script renders the inspected day as "Mon D, YYYY — N scored reviews"; compare in that format.
+        stamp=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][month-1]+" "+str(day)+", "+str(year)+" — "
+        assert page.locator(".activity-tip").inner_text().startswith(stamp)
         page.set_viewport_size({"width":1440,"height":1050})
         page.goto(target+"/progress/?window=all")
         assert page.locator(".activity-heading").inner_text()==heat_heading

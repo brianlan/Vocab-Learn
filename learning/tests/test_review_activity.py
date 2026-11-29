@@ -56,14 +56,14 @@ class ReviewActivityTests(TestCase):
         self.assertEqual(activity["weeks"][-1][TODAY.weekday() + 1:], [None] * (6 - TODAY.weekday()))
 
     def test_aggregation_takes_one_query(self):
-        self.review(timezone.now())
+        self.review(local_midnight(TODAY))
         with CaptureQueriesContext(connection) as context:
             activity = self.activity()
         self.assertEqual(len(context), 1)
         self.assertEqual(activity["total"], 1)
 
     def test_other_accounts_are_always_excluded(self):
-        self.review(timezone.now(), user=self.other)
+        self.review(local_midnight(TODAY), user=self.other)
         self.assertEqual(self.activity()["total"], 0)
         self.assertEqual(review_activity.annual_review_activity(self.other, today=TODAY)["total"], 1)
 
@@ -75,7 +75,7 @@ class ReviewActivityTests(TestCase):
         self.assertEqual((cell["count"], cell["level"]), (2, 1))
 
     def test_retained_history_survives_archive_and_source_revision(self):
-        self.review(timezone.now())
+        self.review(local_midnight(TODAY))
         self.deck.archived = True
         self.deck.save()
         self.card.source_version += 1
@@ -83,7 +83,7 @@ class ReviewActivityTests(TestCase):
         self.assertEqual(self.activity()["total"], 1)
 
     def test_unscored_attempts_never_count(self):
-        when = timezone.now()
+        when = local_midnight(TODAY)
         self.review(when)
         for action, state in (("skip", "complete"), ("cancel", "cancelled")):
             p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=self.card,
