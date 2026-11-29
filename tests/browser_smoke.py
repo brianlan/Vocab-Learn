@@ -49,7 +49,7 @@ def run(options):
         # Trust only this run's loopback fixture key; the application's HTTPS certificate remains verified.
         if fixture_pin: args.append("--ignore-certificate-errors-spki-list="+fixture_pin)
         browser=playwright.chromium.launch(headless=True,executable_path=options.chromium,args=args)
-        context=browser.new_context(viewport={"width":1440,"height":1050},permissions=["microphone"])
+        context=browser.new_context(viewport={"width":1440,"height":1050},permissions=["microphone"],has_touch=True)
         page=context.new_page(); page.on("pageerror",lambda error:errors.append(str(error)))
         browser_agent=page.evaluate("navigator.userAgent")
         page.goto(target+"/login/"); page.screenshot(path=str(output/"login.png"),full_page=True)
@@ -473,6 +473,22 @@ def run(options):
         metrics=page.locator(".metric").all_text_contents(); assert metrics==expected_metrics,metrics
         page.screenshot(path=str(output/"progress.png"),full_page=True)
         checked("Distinct-card/scored-review/accuracy metrics exclude Skip")
+        heat_heading=page.locator(".activity-heading").inner_text()
+        heat=page.locator("#review-activity"); heat.focus()
+        page.keyboard.press("ArrowLeft"); left_tip=page.locator(".activity-tip").inner_text()
+        assert re.search(r"[A-Z][a-z]{2} \d{1,2}, \d{4} — ",left_tip),left_tip
+        page.keyboard.press("ArrowUp"); assert page.locator(".activity-tip").inner_text()!=left_tip
+        checked("Review heatmap keyboard inspection reveals exact dates and counts")
+        page.set_viewport_size({"width":390,"height":820}); page.reload()
+        assert page.evaluate("document.getElementById('review-activity').scrollLeft")>0
+        page.evaluate("document.getElementById('review-activity').scrollLeft=0")
+        older=page.locator("#review-activity .activity-cell[data-date]").first
+        older.scroll_into_view_if_needed(); older.tap()
+        assert older.get_attribute("data-date") in page.locator(".activity-tip").inner_text()
+        page.set_viewport_size({"width":1440,"height":1050})
+        page.goto(target+"/progress/?window=all")
+        assert page.locator(".activity-heading").inner_text()==heat_heading
+        checked("Heatmap opens on today at phone width, taps earlier days and ignores deck/window filters")
         page.goto(deck_url);page.get_by_role("button",name="Archive deck",exact=True).click()
         if options.generic_only:
             page.goto(deck_url)

@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.urls import reverse
 from urllib.parse import urlencode
 from django.views.decorators.http import require_POST, require_GET, require_http_methods
-from . import authoring, illustrations, lexical, review, work
+from . import authoring, illustrations, lexical, review, review_activity, work
 from .forms import DeckForm, CardForm, ImportForm, LearnerPreferencesForm
 from .models import Deck, Card, ExamplePair, Presentation, Attempt, ScoredReview, GenerationJob, LearnerPreferences, SpeechClip
 from .rendering import render
@@ -542,8 +542,9 @@ def statistics(request):
     window = request.GET.get("window", "today")
     if window not in ["today", "week", "all"]:
         window = "today"
+    today = timezone.localdate()
     if window != "all":
-        start = timezone.localdate()-timedelta(days=6 if window == "week" else 0)
+        start = today-timedelta(days=6 if window == "week" else 0)
         reviews = reviews.filter(reviewed_at__date__gte=start)
     total = reviews.count()
     breakdown = Counter(reviews.values_list("grade", flat=True))
@@ -553,7 +554,8 @@ def statistics(request):
         "breakdown": [(g, label, breakdown[g]) for g, label in review.LABELS.items()],
         "page": Paginator(reviews.order_by("-reviewed_at"), 25).get_page(request.GET.get("page")),
         "due_count": review.available(request.user, deck).filter(due__lte=timezone.now()).count(),
-        "forgot_count": review.available(request.user, deck).filter(collection="Forgot").count()})
+        "forgot_count": review.available(request.user, deck).filter(collection="Forgot").count(),
+        "activity": review_activity.annual_review_activity(request.user, today=today)})
 
 
 def health(request):

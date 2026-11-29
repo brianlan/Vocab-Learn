@@ -1,0 +1,9 @@
+<section class="panel below review-activity" aria-labelledby="review-activity-heading">
+<h2 id="review-activity-heading" class="activity-heading">{{ activity.total }} scored reviews in the last year <span class="activity-scope">All decks</span></h2>
+<div class="activity-legend"><span class="activity-legend-word">Less</span>{% for label, level in activity.legend %}<span class="activity-cell activity-level-{{ level }}" title="{{ label }} reviews"></span>{% endfor %}<span class="activity-legend-word">More</span></div>
+<div class="activity-scroller" id="review-activity" tabindex="0" role="group" aria-label="Scored review calendar for the last 365 days. Use the left and right arrow keys to move by day and up and down to move by week.">
+<div class="activity-months" aria-hidden="true">{% for month in activity.months %}<span data-start="{{ month.start }}" data-span="{{ month.span }}">{{ month.label }}</span>{% endfor %}</div>
+<div class="activity-grid" aria-hidden="true">{% for week in activity.weeks %}{% for cell in week %}{% if cell %}<span class="activity-cell activity-level-{{ cell.level }}" data-date="{{ cell.date|date:'Y-m-d' }}" data-count="{{ cell.count }}"></span>{% else %}<span class="activity-cell activity-off"></span>{% endif %}{% endfor %}{% endfor %}</div>
+</div>
+<p class="activity-tip" aria-live="polite"></p>
+</section>
