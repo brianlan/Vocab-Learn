@@ -1,0 +1,214 @@
+"""Rolling 365-day review heatmap: aggregation contract and Progress rendering."""
+from datetime import datetime, time, timedelta
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from learning import authoring, review_activity
+from learning.models import Attempt, Deck, Presentation, ScoredReview
+from .test_learning import GENERIC
+
+TODAY = datetime(2026, 11, 29).date()
+FIRST = TODAY - timedelta(days=364)
+
+
+def local_midnight(day):
+    return timezone.make_aware(datetime.combine(day, time.min))
+
+
+class ReviewActivityTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("learner", password="x")
+        self.other = get_user_model().objects.create_user("other", password="x")
+        self.deck = Deck.objects.create(owner=self.user, name="Heatmap deck")
+        self.card = authoring.save_card(self.deck, "generic", GENERIC)
+
+    def review(self, when, user=None, card=None, grade="C"):
+        user = user or self.user
+        card = card or self.card
+        p = Presentation.objects.create(user=user, scope_deck=card.deck, card=card,
+            source_version=card.source_version, progress_version=card.progress_version,
+            snapshot={"kind": card.kind}, budget=60)
+        a = Attempt.objects.create(presentation=p, action="speak", state="assessed", submitted_at=when,
+            duration=2, grade=grade, reason="Fixture review.")
+        return ScoredReview.objects.create(attempt=a, card=card, user=user, grade=grade, reviewed_at=when,
+            next_due=when + timedelta(days=2), snapshot={"kind": card.kind}, fsrs_log={}, duration=2, budget=60)
+
+    def activity(self, user=None):
+        return review_activity.annual_review_activity(user or self.user, today=TODAY)
+
+    def cells(self, activity):
+        return [cell for week in activity["weeks"] for cell in week if cell]
+
+    def test_empty_year_is_a_full_calendar_of_zero_days(self):
+        activity = self.activity()
+        self.assertEqual(activity["total"], 0)
+        cells = self.cells(activity)
+        self.assertEqual(len(cells), 365)
+        self.assertEqual(cells[0]["date"], FIRST)
+        self.assertEqual(cells[-1]["date"], TODAY)
+        self.assertTrue(all(cell["count"] == 0 and cell["level"] == 0 for cell in cells))
+        self.assertEqual(activity["weeks"][0][:FIRST.weekday()], [None] * FIRST.weekday())
+        self.assertEqual(activity["weeks"][-1][TODAY.weekday() + 1:], [None] * (6 - TODAY.weekday()))
+
+    def test_aggregation_takes_one_query(self):
+        self.review(local_midnight(TODAY))
+        with CaptureQueriesContext(connection) as context:
+            activity = self.activity()
+        self.assertEqual(len(context), 1)
+        self.assertEqual(activity["total"], 1)
+
+    def test_other_accounts_are_always_excluded(self):
+        self.review(local_midnight(TODAY), user=self.other)
+        self.assertEqual(self.activity()["total"], 0)
+        self.assertEqual(review_activity.annual_review_activity(self.other, today=TODAY)["total"], 1)
+
+    def test_repeated_scores_on_one_card_count_separately(self):
+        when = timezone.make_aware(datetime.combine(TODAY, time(9, 30)))
+        self.review(when)
+        self.review(when + timedelta(hours=1))
+        cell = next(cell for cell in self.cells(self.activity()) if cell["date"] == TODAY)
+        self.assertEqual((cell["count"], cell["level"]), (2, 1))
+
+    def test_retained_history_survives_archive_and_source_revision(self):
+        self.review(local_midnight(TODAY))
+        self.deck.archived = True
+        self.deck.save()
+        self.card.source_version += 1
+        self.card.save()
+        self.assertEqual(self.activity()["total"], 1)
+
+    def test_unscored_attempts_never_count(self):
+        when = local_midnight(TODAY)
+        self.review(when)
+        for action, state in (("skip", "complete"), ("cancel", "cancelled")):
+            p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=self.card,
+                source_version=self.card.source_version, progress_version=self.card.progress_version,
+                snapshot={"kind": self.card.kind}, budget=60)
+            Attempt.objects.create(presentation=p, action=action, state=state, submitted_at=when,
+                duration=2, grade="", reason="Not scored.")
+        self.assertEqual(self.activity()["total"], 1)
+
+    def test_exact_local_day_boundaries(self):
+        self.review(local_midnight(FIRST))                                       # oldest in-range instant
+        self.review(local_midnight(FIRST) - timedelta(seconds=1))                # one second too old
+        self.review(timezone.make_aware(datetime.combine(TODAY, time(23, 59))))  # newest in-range day
+        self.review(local_midnight(TODAY + timedelta(days=1)))                   # tomorrow's local midnight
+        activity = self.activity()
+        self.assertEqual(activity["total"], 2)
+        self.assertEqual(self.cells(activity)[0]["count"], 1)
+        self.assertEqual(self.cells(activity)[-1]["count"], 1)
+
+    def test_reviews_either_side_of_local_midnight_land_on_different_days(self):
+        evening = timezone.make_aware(datetime.combine(TODAY - timedelta(days=1), time(23, 50)))
+        morning = evening + timedelta(minutes=20)  # 00:10 the next local day
+        self.review(evening)
+        self.review(morning)
+        counts = {cell["date"]: cell["count"] for cell in self.cells(self.activity())}
+        self.assertEqual((counts[evening.date()], counts[morning.date()]), (1, 1))
+
+    def test_leap_day_is_inside_the_year(self):
+        today = datetime(2024, 3, 1).date()
+        leap = datetime(2024, 2, 29).date()
+        self.review(timezone.make_aware(datetime.combine(leap, time(12, 0))))
+        activity = review_activity.annual_review_activity(self.user, today=today)
+        self.assertEqual(activity["total"], 1)
+        self.assertIn(leap, [cell["date"] for cell in self.cells(activity)])
+
+    def test_level_thresholds_on_both_sides(self):
+        expected = [(0, 0), (1, 1), (14, 1), (15, 2), (29, 2), (30, 3), (44, 3), (45, 4), (59, 4), (60, 5), (61, 5)]
+        self.assertEqual([(count, review_activity.level_for(count)) for count, _ in expected], expected)
+
+    def test_days_across_thresholds_keep_exact_counts(self):
+        for offset, count in ((0, 61), (1, 60), (2, 45), (3, 30), (4, 15), (5, 1)):
+            day = TODAY - timedelta(days=offset)
+            for _ in range(count):
+                self.review(timezone.make_aware(datetime.combine(day, time(8, 0))))
+        activity = self.activity()
+        counts = {cell["date"]: (cell["count"], cell["level"]) for cell in self.cells(activity)}
+        self.assertEqual(counts[TODAY], (61, 5))
+        self.assertEqual(counts[TODAY - timedelta(days=1)], (60, 5))
+        self.assertEqual(counts[TODAY - timedelta(days=2)], (45, 4))
+        self.assertEqual(counts[TODAY - timedelta(days=3)], (30, 3))
+        self.assertEqual(counts[TODAY - timedelta(days=4)], (15, 2))
+        self.assertEqual(counts[TODAY - timedelta(days=5)], (1, 1))
+        self.assertEqual(activity["total"], 212)
+
+    def test_legend_is_derived_from_the_thresholds(self):
+        self.assertEqual(review_activity.LEGEND,
+            [("0", 0), ("1–14", 1), ("15–29", 2), ("30–44", 3), ("45–59", 4), ("60+", 5)])
+
+    def test_partial_first_week_is_padding_and_months_align_with_weeks(self):
+        today = datetime(2026, 11, 25).date()  # a Wednesday, so both edges carry padding
+        first = today - timedelta(days=364)
+        self.assertEqual((first.weekday(), today.weekday()), (2, 2))
+        activity = review_activity.annual_review_activity(self.user, today=today)
+        self.assertEqual(activity["weeks"][0][:2], [None, None])
+        self.assertEqual(activity["weeks"][0][2]["date"], first)
+        self.assertEqual(activity["weeks"][-1][3:], [None, None, None, None])
+        self.assertEqual(activity["weeks"][-1][2]["date"], today)
+        self.assertEqual(sum(month["span"] for month in activity["months"]), len(activity["weeks"]))
+        column = 1
+        for month in activity["months"]:
+            self.assertEqual(month["start"], column)
+            column += month["span"]
+        self.assertEqual(activity["months"][0]["label"], first.strftime("%b"))
+        self.assertEqual(activity["months"][-1]["label"], today.strftime("%b"))
+
+
+class ProgressHeatmapTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("learner", password="x")
+        self.deck_a = Deck.objects.create(owner=self.user, name="Deck A")
+        self.deck_b = Deck.objects.create(owner=self.user, name="Deck B")
+        self.card_a = authoring.save_card(self.deck_a, "generic", GENERIC)
+        self.card_b = authoring.save_card(self.deck_b, "generic", GENERIC)
+        self.today = timezone.localdate()
+        self.client.force_login(self.user)
+
+    def review(self, card, when):
+        p = Presentation.objects.create(user=self.user, scope_deck=card.deck, card=card,
+            source_version=card.source_version, progress_version=card.progress_version,
+            snapshot={"kind": card.kind}, budget=60)
+        a = Attempt.objects.create(presentation=p, action="speak", state="assessed", submitted_at=when,
+            duration=2, grade="D", reason="Fixture review.")
+        ScoredReview.objects.create(attempt=a, card=card, user=self.user, grade="D", reviewed_at=when,
+            next_due=when + timedelta(days=2), snapshot={"kind": card.kind}, fsrs_log={}, duration=2, budget=60)
+
+    def progress(self, query=""):
+        return self.client.get(reverse("statistics") + query)
+
+    def context(self, query=""):
+        response = self.progress(query)
+        self.assertEqual(response.status_code, 200)
+        return response.context
+
+    def test_calendar_stays_fixed_while_metrics_and_history_respond_to_filters(self):
+        when = timezone.make_aware(datetime.combine(self.today, time(9, 0)))
+        for _ in range(26):  # two history pages for deck A
+            self.review(self.card_a, when)
+        self.review(self.card_b, when - timedelta(days=1))
+        self.assertEqual(self.context()["activity"]["total"], 27)
+        self.assertEqual(self.context()["total"], 26)  # default window is today
+        deck_only = self.context("?window=all&deck=%d" % self.deck_b.pk)
+        self.assertEqual(deck_only["activity"]["total"], 27)  # heatmap ignores the deck filter
+        self.assertEqual(deck_only["total"], 1)               # metrics follow it
+        today_only = self.context("?window=today&deck=%d" % self.deck_a.pk)
+        self.assertEqual(today_only["activity"]["total"], 27)
+        self.assertEqual(today_only["total"], 26)
+        second_page = self.context("?window=all&deck=%d&page=2" % self.deck_a.pk)
+        self.assertEqual(second_page["activity"]["total"], 27)
+        self.assertEqual(len(second_page["page"].object_list), 1)
+
+    def test_page_renders_heading_scope_and_calendar_cells(self):
+        self.review(self.card_a, timezone.make_aware(datetime.combine(self.today, time(9, 0))))
+        content = self.progress("?window=all").content.decode()
+        self.assertIn("1 scored reviews in the last year", content)
+        self.assertIn("All decks", content)
+        self.assertIn('id="review-activity"', content)
+        self.assertIn('data-count="1"', content)
+        self.assertIn("review-activity.js", content)
