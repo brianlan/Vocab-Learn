@@ -44,6 +44,18 @@ class ReviewActivityTests(TestCase):
     def cells(self, activity):
         return [cell for week in activity["weeks"] for cell in week if cell]
 
+    def assert_month_anchors(self, activity, anchors):
+        self.assertEqual([(m["label"], m["start"]) for m in activity["months"]], anchors)
+        for month in activity["months"]:  # every label sits over a visible first-of-month in its own column
+            week = activity["weeks"][month["start"] - 1]
+            self.assertTrue(any(cell and cell["date"].day == 1
+                                and cell["date"].strftime("%b") == month["label"] for cell in week))
+        column = activity["months"][0]["start"]  # spans tile from the first label to the end, without overlap
+        for month in activity["months"]:
+            self.assertEqual(month["start"], column)
+            column += month["span"]
+        self.assertEqual(column, len(activity["weeks"]) + 1)
+
     def test_empty_year_is_a_full_calendar_of_zero_days(self):
         activity = self.activity()
         self.assertEqual(activity["total"], 0)
@@ -142,7 +154,7 @@ class ReviewActivityTests(TestCase):
         self.assertEqual(review_activity.LEGEND,
             [("0", 0), ("1–14", 1), ("15–29", 2), ("30–44", 3), ("45–59", 4), ("60+", 5)])
 
-    def test_partial_first_week_is_padding_and_months_align_with_weeks(self):
+    def test_partial_first_week_is_padding_and_months_anchor_to_firsts(self):
         today = datetime(2026, 11, 25).date()  # a Wednesday, so both edges carry padding
         first = today - timedelta(days=364)
         self.assertEqual((first.weekday(), today.weekday()), (2, 2))
@@ -151,13 +163,26 @@ class ReviewActivityTests(TestCase):
         self.assertEqual(activity["weeks"][0][2]["date"], first)
         self.assertEqual(activity["weeks"][-1][3:], [None, None, None, None])
         self.assertEqual(activity["weeks"][-1][2]["date"], today)
-        self.assertEqual(sum(month["span"] for month in activity["months"]), len(activity["weeks"]))
-        column = 1
-        for month in activity["months"]:
-            self.assertEqual(month["start"], column)
-            column += month["span"]
-        self.assertEqual(activity["months"][0]["label"], first.strftime("%b"))
-        self.assertEqual(activity["months"][-1]["label"], today.strftime("%b"))
+        self.assert_month_anchors(activity,
+            [("Dec", 2), ("Jan", 6), ("Feb", 10), ("Mar", 14), ("Apr", 19), ("May", 23),
+             ("Jun", 28), ("Jul", 32), ("Aug", 36), ("Sep", 41), ("Oct", 45), ("Nov", 49)])
+
+    def test_reported_window_keeps_the_first_column_blank_with_one_november(self):
+        activity = self.activity()  # TODAY = Nov 29, 2026; the grid opens Mon Nov 24, 2025
+        self.assertEqual(activity["months"][0], {"start": 2, "span": 4, "label": "Dec"})
+        self.assert_month_anchors(activity,
+            [("Dec", 2), ("Jan", 6), ("Feb", 10), ("Mar", 14), ("Apr", 19), ("May", 23),
+             ("Jun", 28), ("Jul", 32), ("Aug", 36), ("Sep", 41), ("Oct", 45), ("Nov", 49)])
+
+    def test_window_opening_on_a_first_labels_the_first_column(self):
+        today = datetime(2026, 12, 31).date()  # the window starts Thu Jan 1, 2026
+        self.assertEqual(today - timedelta(days=364), datetime(2026, 1, 1).date())
+        activity = review_activity.annual_review_activity(self.user, today=today)
+        self.assertEqual(activity["months"][0], {"start": 1, "span": 4, "label": "Jan"})
+        self.assertEqual(activity["months"][-1]["span"], len(activity["weeks"]) - 49 + 1)
+        self.assert_month_anchors(activity,
+            [("Jan", 1), ("Feb", 5), ("Mar", 9), ("Apr", 14), ("May", 18), ("Jun", 23),
+             ("Jul", 27), ("Aug", 31), ("Sep", 36), ("Oct", 40), ("Nov", 44), ("Dec", 49)])
 
 
 class ProgressHeatmapTests(TestCase):

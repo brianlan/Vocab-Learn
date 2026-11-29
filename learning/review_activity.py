@@ -34,7 +34,7 @@ def annual_review_activity(user, *, today):
         .values_list("reviewed_at__date").annotate(count=Count("pk")))
     first = today - timedelta(days=DAYS - 1)
     day = first - timedelta(days=first.weekday())  # grid opens on the Monday at or before the first day
-    weeks, week_months, total = [], [], 0
+    weeks, total = [], 0
     while day <= today:
         cells = []
         for _ in range(7):
@@ -46,11 +46,13 @@ def annual_review_activity(user, *, today):
                 cells.append({"date": day, "count": count, "level": level_for(count)})
             day += timedelta(days=1)
         weeks.append(cells)
-        week_months.append(next(cell["date"].strftime("%b") for cell in cells if cell))
     months = []
-    for column, label in enumerate(week_months):
-        if months and months[-1]["label"] == label:
-            months[-1]["span"] += 1
-        else:
-            months.append({"start": column + 1, "span": 1, "label": label})
+    for column, week in enumerate(weeks, 1):  # each label anchors to a visible first-of-month
+        for cell in week:
+            if cell and cell["date"].day == 1:
+                months.append({"start": column, "label": cell["date"].strftime("%b")})
+                break
+    for index, month in enumerate(months):  # spans reach the next label or the end of the grid
+        following = months[index + 1]["start"] if index + 1 < len(months) else len(weeks) + 1
+        month["span"] = following - month["start"]
     return {"total": total, "weeks": weeks, "months": months, "legend": LEGEND}

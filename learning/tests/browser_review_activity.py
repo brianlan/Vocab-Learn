@@ -100,9 +100,16 @@ class ReviewActivityBrowserTests(unittest.TestCase):
     def test_whole_year_renders_with_distinct_zero_padding_and_levels(self):
         self.assertEqual(self.page.locator("#review-activity .activity-cell[data-date]").count(), 365)
         self.assertEqual(self.page.locator(".activity-legend .activity-cell").count(), 6)
-        second_month = self.page.locator(".activity-months span").nth(1)
-        self.assertEqual(second_month.get_attribute("data-start"), "2")
-        self.assertEqual(second_month.evaluate("el => el.style.gridColumn"), "2 / span 5")  # CSP-safe placement
+        labels = self.page.locator(".activity-months span")
+        self.assertEqual(labels.count(), 12)
+        self.assertEqual(labels.nth(0).inner_text(), "Dec")  # Nov 30, 2025 stays unlabeled under column 1
+        self.assertEqual(labels.nth(0).get_attribute("data-start"), "2")
+        self.assertEqual(labels.nth(0).evaluate("el => el.style.gridColumn"), "2 / span 4")  # CSP-safe placement
+        self.assertEqual(self.page.locator('.activity-months span[data-start="1"]').count(), 0)
+        november = self.page.locator(".activity-months span").filter(has_text="Nov")
+        self.assertEqual(november.count(), 1)
+        self.assertEqual(november.get_attribute("data-start"), "49")
+        self.assertEqual(november.evaluate("el => el.style.gridColumn"), "49 / span 5")
         self.assertIn("69 scored reviews in the last year", self.page.locator(".activity-heading").inner_text())
         self.assertEqual(self.page.locator('#review-activity [data-count="61"]').get_attribute("class"),
                          "activity-cell activity-level-5")
