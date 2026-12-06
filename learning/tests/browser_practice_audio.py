@@ -487,6 +487,129 @@ class PracticeAudioBrowserTests(unittest.TestCase):
                 self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
                 self.assertFalse(self.page.evaluate("Boolean(window.lateSentenceStarted)"))
 
+    def pronunciation_init(self, synth):
+        # Install a controllable speechSynthesis mock before pronunciation.js runs.
+        return f"""window.spoken = []; window.resumed = 0; window.cancels = 0;
+            window.SpeechSynthesisUtterance = function (text) {{ this.text = text; }};
+            const listeners = {{}};
+            const synth = Object.assign({{
+                getVoices: () => [],
+                cancel: () => window.cancels++,
+                speak: utterance => window.spoken.push({{lang: utterance.lang,
+                    voice: utterance.voice ? utterance.voice.name : null}})
+            }}, {synth});
+            synth.addEventListener = (name, handler) => {{ (listeners[name] ??= []).push(handler); }};
+            window.setVoices = list => {{ synth.getVoices = () => list;
+                (listeners.voiceschanged ?? []).forEach(handler => handler()); }};
+            Object.defineProperty(window, 'speechSynthesis', {{value: synth}});"""
+
+    def reveal_back(self):
+        self.load(autoplay="0")
+        self.page.click("[data-action=skip]")
+        self.page.wait_for_selector("#back [data-pronounce]", state="visible")
+
+    def status_text(self):
+        return self.page.evaluate("document.querySelector('[data-pronunciation-status]').textContent")
+
+    def test_empty_voices_fall_back_to_language_and_voiceschanged_updates_later_clicks(self):
+        self.page.add_init_script(self.pronunciation_init(""))
+        self.reveal_back()
+        # No listed voice must not abort: speak synchronously via utterance.lang alone.
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": None}])
+        self.assertEqual(self.status_text(), "")  # a successful start keeps the status empty
+        # voiceschanged discovery feeds later clicks with a real voice.
+        self.page.evaluate("window.setVoices([{lang: 'es-ES', name: 'Espanol', localService: true}])")
+        self.page.evaluate("document.querySelector('#back [data-pronounce]').dataset.pronounceLanguage = 'Spanish'")
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.page.evaluate("window.spoken"), [
+            {"lang": "en-US", "voice": None}, {"lang": "es-ES", "voice": "Espanol"}])
+
+    def test_underscore_tags_match_and_local_voices_are_preferred(self):
+        self.page.add_init_script(self.pronunciation_init("""{
+            getVoices: () => [{lang: 'en_US', name: 'cloud', localService: false},
+                {lang: 'en-US', name: 'device', localService: true}]}"""))
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": "device"}])
+        # Cloud-only voice lists still speak instead of reporting unavailable.
+        self.page.evaluate("window.setVoices([{lang: 'en-US', name: 'cloud-only', localService: false}])")
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.page.evaluate("window.spoken")[-1], {"lang": "en-US", "voice": "cloud-only"})
+
+    def test_paused_engine_is_resumed_and_stuck_playback_is_interrupted(self):
+        self.page.add_init_script(self.pronunciation_init("""{
+            getVoices: () => [{lang: 'en-US', name: 'device', localService: true}],
+            paused: true, resume: () => window.resumed++,
+            speak: utterance => { window.speechSynthesis.speaking = true;
+                window.spoken.push({lang: utterance.lang, voice: utterance.voice.name})} }"""))
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": "device"}])
+        self.assertEqual(self.page.evaluate("window.resumed"), 1)  # paused state was recovered
+        # A wedged utterance that never fires onend must not block the next click.
+        self.page.click("#back [data-pronounce]")
+        self.until("window.spoken.length === 2")
+        self.assertEqual(self.page.evaluate("window.cancels"), 1)  # active playback was interrupted
+        self.assertEqual(self.page.evaluate("window.resumed"), 2)
+        self.assertEqual([entry["voice"] for entry in self.page.evaluate("window.spoken")],
+                         ["device", "device"])
+
+    def test_silent_start_reports_a_timeout_diagnostic(self):
+        self.page.add_init_script(self.pronunciation_init(
+            "{getVoices: () => [{lang: 'en-US'}], speak: () => {}}"))  # no events ever fire
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('did not start')")
+        self.assertEqual(self.status_text(), "Pronunciation did not start.")
+        self.assertTrue(self.page.evaluate(
+            "document.querySelector('[data-pronunciation-status]')"
+            ".getAttribute('data-pronunciation-diagnostic').startsWith('silent-start')"))
+
+    def test_onerror_reports_a_distinct_diagnostic(self):
+        self.page.add_init_script(self.pronunciation_init("""{
+            getVoices: () => [{lang: 'en-US'}],
+            speak: utterance => setTimeout(() => utterance.onerror &&
+                utterance.onerror({type: 'error', error: 'synthesis-failed'}), 50)}"""))
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('synthesis-failed')")
+        self.assertEqual(self.status_text(), "Pronunciation failed (synthesis-failed).")
+        self.assertEqual(self.page.evaluate(
+            "document.querySelector('[data-pronunciation-status]').getAttribute('data-pronunciation-diagnostic')"),
+            "onerror:synthesis-failed voices:1")
+
+    def test_unsupported_language_reports_a_diagnostic(self):
+        self.page.add_init_script(self.pronunciation_init("{getVoices: () => []}"))
+        self.reveal_back()
+        self.page.evaluate("document.querySelector('#back [data-pronounce]').dataset.pronounceLanguage = 'French'")
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.status_text(), "No pronunciation voice for this language.")
+        self.assertEqual(self.page.evaluate(
+            "document.querySelector('[data-pronunciation-status]').getAttribute('data-pronunciation-diagnostic')"),
+            "language-unsupported")
+
+    def test_missing_speech_api_reports_a_diagnostic(self):
+        self.page.add_init_script("Object.defineProperty(window, 'speechSynthesis', {value: undefined});")
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.assertEqual(self.status_text(), "Speech synthesis is not available in this browser.")
+        self.assertEqual(self.page.evaluate(
+            "document.querySelector('[data-pronunciation-status]').getAttribute('data-pronunciation-diagnostic')"),
+            "speech-api-missing")
+
+    def test_throwing_getvoices_reports_an_exception_diagnostic(self):
+        self.page.add_init_script(self.pronunciation_init(
+            "{getVoices: () => { throw new Error('voice list exploded'); }}"))
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.assertIn("voice list exploded", self.status_text())
+        self.assertTrue(self.status_text().startswith("Pronunciation failed:"))
+        self.assertEqual(self.page.evaluate(
+            "document.querySelector('[data-pronunciation-status]').getAttribute('data-pronunciation-diagnostic')"),
+            "exception")
+        self.assertEqual(self.page.evaluate("window.spoken"), [])  # the fault never reached speak()
+
     def test_polling_preserves_one_player_and_back_controls_without_implicit_replay(self):
         self.statuses = [PROCESSING_A, PROCESSING_B, ASSESSED]
         self.load(state="submitted")
