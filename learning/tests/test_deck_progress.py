@@ -24,7 +24,7 @@ class DeckProgressTests(TestCase):
         tag = tag or f"card-{Card.objects.count() + 1}"
         return make_ready_card(deck or self.deck, word=tag, **overrides)
 
-    def vocabulary(self, deck=None, **overrides):
+    def card(self, deck=None, **overrides):
         return authoring.save_card(deck or self.deck, {**VOCAB, **overrides})
 
     def ready(self, card):
@@ -66,7 +66,7 @@ class DeckProgressTests(TestCase):
         self.review_of(kept, "E"); self.review_of(kept, "A"); self.review_of(kept, "B"); self.review_of(kept, "C")
         repeated = self.ready_card(tag="repeated")
         self.review_of(repeated, "D"); self.review_of(repeated, "D"); self.review_of(repeated, "E")
-        vocab = self.ready(self.vocabulary())
+        vocab = self.ready(self.card())
         self.review_of(vocab, "D", direction="recognition")     # both directions of the same card...
         self.review_of(vocab, "E", direction="production")      # ...still count one distinct card
         result = self.progress(self.deck)
@@ -79,8 +79,8 @@ class DeckProgressTests(TestCase):
     def test_denominator_includes_all_active_cards(self):
         seen = self.ready_card(tag="seen")
         self.review_of(seen, "D")
-        preparing = self.vocabulary(word="preparing")            # ready=False, still counted
-        failed = self.vocabulary(word="failed-source")           # preparation failed, still counted
+        preparing = self.card(word="preparing")            # ready=False, still counted
+        failed = self.card(word="failed-source")           # preparation failed, still counted
         job = failed.generation_jobs.get(mode="initial")
         job.state = "failed"; job.error = "no key"; job.save()
         future = self.ready_card(tag="future"); future.due = timezone.now() + timedelta(days=30); future.save()
@@ -153,7 +153,7 @@ class DeckProgressTests(TestCase):
         self.assertEqual(card.source_version, version_before)
         self.assertEqual(self.progress(self.deck)[self.deck.pk]["qualified"], 1)
         # Example correction and deck metadata changes do not reset qualification.
-        vocab = self.ready(self.vocabulary())
+        vocab = self.ready(self.card())
         self.review_of(vocab, "D")
         work.save_corrected_pair(vocab.pk, vocab.source_version, vocab.active_pair_id,
                                  {**PAIR, "native_sentence": "那次误会很小。", "native_highlight_start": 2}, {})

@@ -1,6 +1,6 @@
-# Vocabulary creation and completion
+# Card creation and completion
 
-This development increment adds optional Vocabulary explanations and a private, key-authenticated HTTP creation interface.
+This development increment adds optional card explanations and a private, key-authenticated HTTP creation interface.
 The later [selection-add increment](selection-add.md) reuses this authoring workflow through a distinct session/CSRF route
 and personal Settings; it never places an authoring key in browser data or changes the key-only API contract.
 Production remains on the migration baseline until a separately requested release. The subsequent
@@ -12,7 +12,7 @@ source content and learning history.
 The web form, CSV importer and HTTP creation route share authoring validation and durable preparation.
 Each request targets one existing private deck and supplies `word`, `target_language` and `native_language`.
 The supported language combinations remain English/Chinese, English/Spanish and Spanish/Chinese.
-`explanation` may be omitted, null or blank for Vocabulary. Generic requirements are unchanged.
+`explanation` may be omitted, null or blank.
 
 Missing teaching details are prepared asynchronously: one useful learner sense, its pronunciation and its close synonyms,
 then an aligned bilingual example pair. Supplied definitions establish the intended meaning and are preserved.
@@ -54,7 +54,7 @@ origin; the Zhipu origin requires an explicit task key. Provider changes require
 `.env.example` and Compose document the current defaults.
 
 The claimed generation execution budget (default 420 seconds, `GENERATION_TIMEOUT_SECONDS`) starts at worker claim and is
-shared by optional vocabulary completion, generation and review; no stage receives a fresh window. Queued waiting does not
+shared by optional card completion, generation and review; no stage receives a fresh window. Queued waiting does not
 consume it, already claimed jobs keep their saved deadlines, and late results cannot commit. Successful pair provenance
 records both planned roles, the review verdict and findings without credentials or hidden reasoning; failed stages report
 `GENERATOR`, `EXAMPLE_REVIEWER`, `DEFINITION` or `worker` as before. Legacy pairs without reviewer provenance remain
@@ -78,7 +78,7 @@ reviewer verdicts are never treated as correctness guarantees.
 - A card becomes Ready only after valid paired examples are saved. Initial completion adds no scored review, schedule
   update, example rotation, source-version change or learning reset. User source edits keep their existing reset behavior.
 
-The detail page distinguishes vocabulary completion, example preparation and Ready, labels AI-generated definitions,
+The detail page distinguishes card completion, example preparation and Ready, labels AI-generated definitions,
 and exposes the existing explicit retry action. New review snapshots freeze that label with the explanation;
 old snapshots retain their original content.
 
@@ -103,11 +103,11 @@ Migration `0009_authoring_key` adds only the credential table; it does not alter
 Send `Authorization: Bearer <key>` over private HTTPS. Session cookies and query-string keys do not authenticate these
 routes. Development accepts its existing loopback HTTP origin. Browser authoring retains session authentication and CSRF.
 
-`POST /api/v1/decks/{deck_id}/vocabulary-cards/` accepts one JSON object containing only the four Vocabulary source fields.
+`POST /api/v1/decks/{deck_id}/cards/` accepts one JSON object containing only the four card source fields.
 Return 201 for a created card and 200 for a skipped duplicate, including `created`, `id`, `status_url`, current source
 fields and preparation state. Responses also expose `definition`, `pronunciations` and `synonyms` separately; the existing
 `explanation` key remains compatible source text. The source persists immediately; the request does not wait for paid model calls.
-`GET /api/v1/vocabulary-cards/{card_id}/` returns the caller's card and its preparation result, including safe error/retry
+`GET /api/v1/cards/{card_id}/` returns the caller's card and its preparation result, including safe error/retry
 information. Other users' or unavailable decks/cards return 404. Invalid credentials return 401; invalid source/JSON returns
 400, wrong content type 415, oversized requests 413, and unsupported methods 405. A single request is limited to 64 KB.
 Oversized declared Content-Length is rejected before reading the stream. Otherwise the handler reads at most 65,537 bytes

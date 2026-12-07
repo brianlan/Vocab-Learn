@@ -173,7 +173,7 @@ class ProviderTests(ProviderBase):
 
     def test_audio_prompts_match_the_live_evaluated_bundle(self):
         # Freeze the evaluated wording independently of task routing and wire-format tests.
-        expected = {'vocabulary_production': '180e39c1a99258035104102ef3cd76aadfb60fd3b16bf0dcb3c0ea3b184e51d2', 'vocabulary_recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e'}
+        expected = {'production': '180e39c1a99258035104102ef3cd76aadfb60fd3b16bf0dcb3c0ea3b184e51d2', 'recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e'}
         self.assertEqual({k:hashlib.sha256(v.encode()).hexdigest() for k,v in PROMPTS.items()},expected)
         self.assertEqual(p.PROMPT_VERSIONS["AUDIO_ASSESS"], "spoken-audio-v6-candidate-1")
 
@@ -195,7 +195,7 @@ class ProviderTests(ProviderBase):
             {"direction":"production","word":"mortal","units":1},
             {"direction":"recognition","word":"shrink","units":1},
         ]
-        for snapshot,key in zip(snapshots,["vocabulary_production","vocabulary_recognition"]):
+        for snapshot,key in zip(snapshots,["production","recognition"]):
             with self.subTest(key=key):
                 units=[{"id":1,"outcome":"complete","reason":"Matches."}]
                 response={"choices":[{"finish_reason":"stop","message":{

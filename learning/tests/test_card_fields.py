@@ -22,7 +22,7 @@ PAIR = {"target_sentence": "The sponge <focus>absorbed</focus> the water.",
 CODE_DEFINITION = "A **thesaurus** stores words with similar meanings.\n\n```text\nEntry: car\n\nSynonyms: automobile, motorcar\n```"
 
 
-class VocabularyFieldsTests(TestCase):
+class CardFieldsTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("learner")
         self.deck = Deck.objects.create(owner=self.user, name="Private")
@@ -41,13 +41,13 @@ class VocabularyFieldsTests(TestCase):
         return card
 
     def export(self):
-        call_command("vocabulary_fields", "export", str(self.path), stdout=io.StringIO())
+        call_command("card_fields", "export", str(self.path), stdout=io.StringIO())
         return json.loads(self.path.read_text())
 
     def apply(self, plan=None):
         if plan is not None:
             self.path.write_text(json.dumps(plan))
-        call_command("vocabulary_fields", "apply", str(self.path), stdout=io.StringIO())
+        call_command("card_fields", "apply", str(self.path), stdout=io.StringIO())
 
     def snapshot(self):
         return {model.__name__: list(model.objects.order_by("pk").values()) for model in
@@ -229,7 +229,7 @@ class VocabularyFieldsTests(TestCase):
         self.assertContains(response, "&lt;script&gt;alert(1)&lt;/script&gt;")
         self.assertNotContains(response, "<script>alert(1)</script>")
 
-    def test_vocabulary_details_and_review_back_label_the_explanation_separately(self):
+    def test_card_details_and_review_back_label_the_explanation_separately(self):
         card = self.legacy(explanation="/əbˈzɔrb/, /əbˈzɔːb/ (UK): Take in **liquid**. [synonyms: soak up]")
         self.export(); self.apply()
         card.refresh_from_db()

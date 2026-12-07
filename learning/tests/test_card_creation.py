@@ -120,7 +120,7 @@ class CompletionContractTests(UnitTestCase):
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
-class VocabularyCreationTests(TestCase):
+class CardCreationTests(TestCase):
     def setUp(self):
         self.owner = get_user_model().objects.create_user("owner", password="test-password")
         self.other = get_user_model().objects.create_user("other")
@@ -129,7 +129,7 @@ class VocabularyCreationTests(TestCase):
         self.key, self.token = api_keys.issue(self.owner, "test client")
         self.client = Client(enforce_csrf_checks=True)
         self.headers = {"HTTP_AUTHORIZATION": "Bearer " + self.token}
-        self.url = reverse("api_vocabulary_create", args=[self.deck.pk])
+        self.url = reverse("api_card_create", args=[self.deck.pk])
         self.environment = patch.dict(os.environ, {"MINIMAX_API_KEY": "test-only", "GENERATOR_API_KEY": "test-only"})
         self.environment.start(); self.addCleanup(self.environment.stop)
 
@@ -238,7 +238,7 @@ class VocabularyCreationTests(TestCase):
 
     def test_api_rejects_declared_oversize_without_reading_stream(self):
         request = self.streamed_request(b"x" * 1048576, "1048576")
-        response = api.create_vocabulary(request, deck_id=self.deck.pk)
+        response = api.create_card(request, deck_id=self.deck.pk)
         self.assertEqual(response.status_code, 413)
         self.assertEqual(request._stream.read_sizes, [])
         self.assertFalse(Card.objects.exists())
@@ -247,7 +247,7 @@ class VocabularyCreationTests(TestCase):
         for length in [None, "", "1"]:
             with self.subTest(length=length):
                 request = self.streamed_request(b"x" * 1048576, length)
-                response = api.create_vocabulary(request, deck_id=self.deck.pk)
+                response = api.create_card(request, deck_id=self.deck.pk)
                 self.assertEqual(response.status_code, 413)
                 self.assertEqual(request._stream.tell(), 65537)
                 self.assertFalse(hasattr(request, "_body"))
@@ -259,16 +259,16 @@ class VocabularyCreationTests(TestCase):
         body = json.dumps(source).encode()
         self.assertEqual(len(body), 65536)
         request = self.streamed_request(body, str(len(body)))
-        self.assertEqual(api.create_vocabulary(request, deck_id=self.deck.pk).status_code, 201)
+        self.assertEqual(api.create_card(request, deck_id=self.deck.pk).status_code, 201)
         request = self.streamed_request(body + b" ", "65537")
-        self.assertEqual(api.create_vocabulary(request, deck_id=self.deck.pk).status_code, 413)
+        self.assertEqual(api.create_card(request, deck_id=self.deck.pk).status_code, 413)
         self.assertEqual(Card.objects.count(), 1)
 
     def test_api_rejects_invalid_declared_length_without_reading(self):
         for length in ["invalid", "-1"]:
             with self.subTest(length=length):
                 request = self.streamed_request(b"{}", length)
-                self.assertEqual(api.create_vocabulary(request, deck_id=self.deck.pk).status_code, 400)
+                self.assertEqual(api.create_card(request, deck_id=self.deck.pk).status_code, 400)
                 self.assertEqual(request._stream.read_sizes, [])
 
     def test_create_is_async_and_blank_duplicates_are_scoped_to_deck_and_languages(self):
@@ -284,7 +284,7 @@ class VocabularyCreationTests(TestCase):
             self.assertEqual(Card.objects.count(), 1)
             self.assertEqual(GenerationJob.objects.count(), 1)
             another = Deck.objects.create(owner=self.owner, name="Independent")
-            self.assertEqual(self.post(SOURCE, reverse("api_vocabulary_create", args=[another.pk])).status_code, 201)
+            self.assertEqual(self.post(SOURCE, reverse("api_card_create", args=[another.pk])).status_code, 201)
             self.assertEqual(self.post({**SOURCE, "native_language": "Spanish"}).status_code, 201)
             self.assertEqual(self.post({**SOURCE, "explanation": "To take in information."}).status_code, 201)
             define.assert_not_called(); generate.assert_not_called()
@@ -358,7 +358,7 @@ class VocabularyCreationTests(TestCase):
         retried = work.retry_generation(job)
         self.assertEqual(retried.provenance["teaching_details"], {
             "source": card.explanation, "details": lexical.details(card)})
-        status = self.client.get(reverse("api_vocabulary", args=[card.pk]), **self.headers).json()
+        status = self.client.get(reverse("api_card", args=[card.pk]), **self.headers).json()
         self.assertEqual(status["preparation"]["phase"], "examples")
         _, _, second_claim, _ = work.claim_work()
         def reply(p, system, payload):
@@ -449,7 +449,7 @@ class VocabularyCreationTests(TestCase):
     def test_api_authentication_ownership_and_revocation(self):
         self.client.force_login(self.owner)
         self.assertEqual(self.client.post(self.url, SOURCE).status_code, 401)
-        foreign = reverse("api_vocabulary_create", args=[self.foreign.pk])
+        foreign = reverse("api_card_create", args=[self.foreign.pk])
         self.assertEqual(self.post(SOURCE, foreign).status_code, 404)
         self.assertEqual(self.client.get(self.url, **self.headers).status_code, 405)
         first = self.post(SOURCE).json()
@@ -477,14 +477,27 @@ class VocabularyCreationTests(TestCase):
 
     def test_cli_reveals_secret_once_lists_only_identifiers_and_checks_owner(self):
         output = io.StringIO()
-        call_command("vocabulary_api_key", "create", self.owner.username, name="Automation", stdout=output)
+        call_command("api_key", "create", self.owner.username, name="Automation", stdout=output)
         token = output.getvalue().strip().splitlines()[-1]
         key = api_keys.authenticate("Bearer " + token)
         self.assertIsNotNone(key)
         self.assertNotEqual(key.digest, token)
-        listing = io.StringIO();call_command("vocabulary_api_key", "list", self.owner.username, stdout=listing)
+        listing = io.StringIO();call_command("api_key", "list", self.owner.username, stdout=listing)
         self.assertNotIn(token, listing.getvalue());self.assertNotIn(key.digest, listing.getvalue())
         with self.assertRaises(CommandError):
-            call_command("vocabulary_api_key", "revoke", self.other.username, key_id=str(key.pk))
-        call_command("vocabulary_api_key", "revoke", self.owner.username, key_id=str(key.pk), stdout=io.StringIO())
+            call_command("api_key", "revoke", self.other.username, key_id=str(key.pk))
+        call_command("api_key", "revoke", self.owner.username, key_id=str(key.pk), stdout=io.StringIO())
         self.assertIsNone(api_keys.authenticate("Bearer " + token))
+
+    def test_identity_preserves_the_historical_vocabulary_tag_digest(self):
+        # ADR 0007: the "vocabulary" hash literal stays even though no runtime branch remains;
+        # renaming it would change every stored card identity.
+        source = {"word": "absorb", "explanation": "Take in information.",
+                  "target_language": "English", "native_language": "Chinese"}
+        self.assertEqual(authoring.identity(source),
+                         "962617e432c1222be87e3c035c4e2c9c383ec8919f72a73830145add774437cb")
+
+    def test_legacy_vocabulary_routes_are_gone(self):
+        self.assertEqual(
+            self.client.get(f"/api/v1/decks/{self.deck.pk}/vocabulary-cards/", **self.headers).status_code, 404)
+        self.assertEqual(self.client.get("/api/v1/vocabulary-cards/999/", **self.headers).status_code, 404)

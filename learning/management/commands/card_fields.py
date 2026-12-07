@@ -11,7 +11,7 @@ from learning.models import Card, GenerationJob
 
 
 def source_digest(card):
-    # The constant kind tag keeps source digests compatible with pre-migration manifests until #44 renames this command.
+    # The constant kind tag keeps source digests compatible with manifests exported before the prefix cleanup (ADR 0007).
     source = {name: getattr(card, name) for name in ["id", "deck_id", "word", "explanation", "identity",
                                                     "source_version", "target_language", "native_language"]}
     source["kind"] = "vocabulary"

@@ -359,7 +359,7 @@ class SelectionAddTests(TestCase):
 
     def test_disabled_selection_does_not_change_api_key_or_normal_authoring_contracts(self):
         LearnerPreferences.objects.create(user=self.owner, selection_add_enabled=False)
-        api_url = reverse("api_vocabulary_create", args=[self.deck.pk])
+        api_url = reverse("api_card_create", args=[self.deck.pk])
         source = {"word": "absorb", "target_language": "English", "native_language": "Chinese"}
         response = self.client.post(api_url, json.dumps(source), content_type="application/json", HTTP_X_CSRFTOKEN=self.csrf)
         self.assertEqual(response.status_code, 401)

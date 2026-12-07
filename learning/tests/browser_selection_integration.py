@@ -170,7 +170,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
             await expect(page.locator("#selection-add-language option:checked")).to_have_text("Spanish → Chinese")
             self.assertEqual(page.url, url)
 
-    def vocabulary(self, target="English", native="Chinese", direction="recognition"):
+    def card(self, target="English", native="Chinese", direction="recognition"):
         deck = Deck.objects.create(owner=self.user, name=f"{target}/{native}/{direction}")
         word = "glimmer" if target == "English" else "destello"
         card = authoring.save_card(deck, {"word": word, "explanation": "A faint **light**.",
@@ -187,7 +187,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
         return card, review.next_question(self.user, deck)
 
     def test_practice_clock_recording_and_dynamic_assessment_are_isolated(self):
-        card, presentation = self.vocabulary()
+        card, presentation = self.card()
         before = Card.objects.values().get(pk=card.pk)
         frozen = presentation.snapshot.copy()
         async_to_sync(self.practice_flow)(presentation)
@@ -282,7 +282,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
 
     def test_frozen_visible_languages_not_hidden_response_drive_the_picker(self):
         LearnerPreferences.objects.create(user=self.user, native_language="Spanish")
-        cases = [self.vocabulary(target, native, direction) for target, native in sorted(authoring.LANGUAGE_PAIRS)
+        cases = [self.card(target, native, direction) for target, native in sorted(authoring.LANGUAGE_PAIRS)
                  for direction in ["recognition", "production"]]
         before = list(Presentation.objects.order_by("pk").values_list("snapshot", flat=True))
         async_to_sync(self.language_flow)(cases)
@@ -319,7 +319,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
 
     def test_unverified_explanation_uses_settings_on_detail_and_frozen_back(self):
         # This Spanish card has an English authored explanation, without per-field language provenance.
-        card, presentation = self.vocabulary("Spanish")
+        card, presentation = self.card("Spanish")
         frozen = presentation.snapshot.copy()
         review.submit(presentation, "skip")
         async_to_sync(self.explanation_language_flow)(card, presentation)

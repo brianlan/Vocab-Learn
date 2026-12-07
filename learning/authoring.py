@@ -32,7 +32,8 @@ def validate_source(fields):
 
 
 def identity(data):
-    # The "vocabulary" tag inside the digest keeps existing card identities stable.
+    # The "vocabulary" tag inside the digest keeps existing card identities stable
+    # (ADR 0006); the literal is retained deliberately per ADR 0007.
     key = [data["word"], render(data["explanation"]).identity, data["target_language"], data["native_language"]]
     return hashlib.sha256(json.dumps(["vocabulary", key], ensure_ascii=False).encode()).hexdigest()
 
@@ -50,7 +51,7 @@ def request_example_regeneration(card, *, expected_source_version, expected_pair
     """Queue one durable learner-requested pair replacement without touching automatic rotation."""
     card = Card.objects.select_related("deck").get(pk=card.pk)
     if not card.ready or card.archived or card.deck.archived:
-        raise ValidationError("Only a Ready Vocabulary card with saved examples can prepare new ones.")
+        raise ValidationError("Only a Ready card with saved examples can prepare new ones.")
     if card.source_version != expected_source_version or card.active_pair_id != expected_pair_id:
         raise ValidationError("This page is out of date. Reload to see the current examples.", code="stale_source")
     active = card.generation_jobs.filter(mode="manual", source_version=card.source_version,

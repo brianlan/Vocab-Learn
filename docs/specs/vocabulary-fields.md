@@ -1,12 +1,12 @@
-# Structured Vocabulary teaching details
+# Structured card teaching details
 
-This is step 4 following the merged Vocabulary creation increment. It separates teaching information in development;
+This is step 4 following the merged card creation increment. It separates teaching information in development;
 production promotion remains a separate release. The [creation contract](vocabulary-creation.md) still owns input,
 deduplication and preparation rules. Learning, grading and example-rotation rules are unchanged.
 
 ## Stored meaning and compatibility source
 
-Vocabulary cards have three dedicated properties:
+Cards have three dedicated properties:
 
 | Property | Representation | Meaning |
 | --- | --- | --- |
@@ -21,7 +21,6 @@ see [ADR 0006](../adr/0006-structured-vocabulary-details.md).
 
 Creation and CSV inputs retain their current four-field contract. The HTTP response additionally exposes `definition`,
 `pronunciations` and `synonyms`, so callers can consume typed teaching information without parsing `explanation`.
-Generic cards keep their existing explanation and are excluded from extraction.
 
 ## Runtime behavior
 

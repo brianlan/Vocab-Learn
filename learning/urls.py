@@ -2,8 +2,8 @@ from django.urls import path
 from . import views, api
 
 urlpatterns = [
-    path("api/v1/decks/<int:deck_id>/vocabulary-cards/", api.create_vocabulary, name="api_vocabulary_create"),
-    path("api/v1/vocabulary-cards/<int:card_id>/", api.vocabulary, name="api_vocabulary"),
+    path("api/v1/decks/<int:deck_id>/cards/", api.create_card, name="api_card_create"),
+    path("api/v1/cards/<int:card_id>/", api.card_detail, name="api_card"),
     path("", views.dashboard, name="dashboard"), path("health/", views.health, name="health"),
     path("settings/", views.personal_settings, name="settings"),
     path("selection-add/", views.selection_create, name="selection_create"),

@@ -128,7 +128,7 @@ class IllustrationTests(TestCase):
         self.deck = Deck.objects.create(owner=self.user, name="Illustrated")
         self.output = io.StringIO()
 
-    def vocabulary(self, **overrides):
+    def card(self, **overrides):
         return authoring.save_card(self.deck, {**VOCAB, **overrides})
 
     def ready(self, card, data=PAIR):
@@ -175,7 +175,7 @@ class IllustrationTests(TestCase):
     # --- Pair-save enqueue coverage -----------------------------------------------------------
 
     def test_initial_correction_and_rotation_saves_queue_one_illustration_once(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         row = self.row(card)
         self.assertEqual(row.state, "queued")
         self.assertEqual(row.backfill, False)
@@ -197,7 +197,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(ExampleIllustration.objects.count(), 3)
 
     def test_disabled_configuration_queues_nothing_and_saves_stay_usable(self):
-        card = self.vocabulary()
+        card = self.card()
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         with patch.dict(os.environ, {"ILLUSTRATION_ENDPOINT": ""}):
@@ -208,7 +208,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(card.active_pair.speech_clips.count(), 2)  # speech unaffected
 
     def test_rejected_and_rolled_back_saves_leave_no_illustration_jobs(self):
-        card = self.vocabulary()
+        card = self.card()
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         self.assertIsNone(work.save_pair(job.pk, uuid.uuid4(), PAIR, {}))
@@ -231,7 +231,7 @@ class IllustrationTests(TestCase):
             with self.subTest(target=target, native=native):
                 pair_data = providers.validate_pair({"target_sentence": target_sentence,
                     "native_sentence": native_sentence}, word, native)
-                card = self.ready(self.vocabulary(word=word, target_language=target, native_language=native), pair_data)
+                card = self.ready(self.card(word=word, target_language=target, native_language=native), pair_data)
                 self.caption.reset_mock()
                 def render(profile, prompt, seed):
                     self.caption.assert_called_once()
@@ -248,7 +248,7 @@ class IllustrationTests(TestCase):
     # --- Dispatch, validation and publication -------------------------------------------------
 
     def test_adapter_targets_the_configured_url_model_and_bearer(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         with fake_renderer() as (requests, port, state):
             row = self.run_live_render(port)
         self.assertEqual(row.state, "done")
@@ -276,7 +276,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(b"".join(response.streaming_content), webp_image())
 
     def test_another_learner_and_missing_images_are_denied(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         row = self.run_render(lambda *a: (webp_image(), ""))
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(reverse("illustration_image", args=[row.pair_id])).status_code, 404)
@@ -286,7 +286,7 @@ class IllustrationTests(TestCase):
         self.assertIsNone(illustrations.ready_illustration(row.pair_id))  # missing file advertises nothing
 
     def test_response_validation_rejects_bad_images(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         oversized = self.run_live(b"RIFFWEBP" + b"x" * providers.ILLUSTRATION_MAX_BYTES)
         self.assertEqual((oversized.state, oversized.error_category, oversized.retryable),
                          ("failed", "invalid_output", True))
@@ -306,7 +306,7 @@ class IllustrationTests(TestCase):
             return self.run_live_render(port)
 
     def test_the_adapter_stops_reading_past_the_128_kib_bound(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         oversized = b"RIFFWEBP" + b"x" * (16 * 1024 * 1024)
         with fake_renderer(content=oversized, slow=True) as (_, port, state):
             row = self.run_live_render(port)
@@ -315,7 +315,7 @@ class IllustrationTests(TestCase):
         self.assertLess(wait_consumed(state), len(oversized))  # the unread tail was never consumed
 
     def test_error_statuses_are_rejected_before_their_bodies_are_read(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         body = b"x" * (4 * 1024 * 1024)
         with fake_renderer(content=body, status=500, slow=True) as (_, port, state):
             row = self.run_live_render(port)
@@ -323,10 +323,10 @@ class IllustrationTests(TestCase):
         self.assertLess(wait_consumed(state), len(body))  # the error body was not buffered
 
     def test_a_corrupt_webp_is_rejected_before_publication(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         good = self.run_render(lambda *a: (webp_image(), "3b767"))
         self.assertEqual(good.state, "done")  # a real, completely decodable image publishes
-        broken = self.ready(self.vocabulary(word="broken"))
+        broken = self.ready(self.card(word="broken"))
         corrupt = self.run_render(lambda *a: (webp_image()[:-8], ""))
         self.assertEqual((corrupt.state, corrupt.error_category, corrupt.retryable),
                          ("failed", "invalid_output", True))
@@ -334,7 +334,7 @@ class IllustrationTests(TestCase):
         self.assertTrue(list(self.folder.glob("*.webp")))  # only the good claim-published name exists
 
     def test_an_invalid_riff_container_is_rejected_before_decoding(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         lying = bytearray(webp_image())
         lying[4:8] = (32).to_bytes(4, "little")  # the declared container size contradicts the body
         row = self.run_live(bytes(lying))
@@ -343,7 +343,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(list(self.folder.glob("*.webp")), [])
 
     def test_oversized_pixel_canvases_are_rejected_before_decoding(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         huge = webp_image("2048x2048")  # a tiny encoded blob that decodes to 4M pixels
         self.assertLess(len(huge), providers.ILLUSTRATION_MAX_BYTES)
         row = self.run_live(huge)
@@ -352,7 +352,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(list(self.folder.glob("*.webp")), [])
 
     def test_a_compressed_response_is_rejected_before_its_body_is_read(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         body = b"\x1f\x8b" + b"compressed-junk" * (4 * 1024)
         with fake_renderer(content=body, slow=True, extra_headers={"Content-Encoding": "gzip"}) as (_, port, state):
             row = self.run_live_render(port)
@@ -367,7 +367,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(ctx.exception.category, "configuration")
 
     def test_expired_execution_budget_fails_before_dispatch(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         pk, claim = self.processing()
         ExampleIllustration.objects.filter(pk=pk).update(deadline=timezone.now()-timedelta(seconds=1))
         called = []
@@ -381,14 +381,14 @@ class IllustrationTests(TestCase):
         self.assertFalse(called)
 
     def test_caption_failure_leaves_a_retryable_row_without_dispatching_flux(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         self.caption.side_effect = StageError("ILLUSTRATION_CAPTION", "Caption writer unavailable.", "provider")
         row = self.run_render(lambda *args: self.fail("The renderer must wait for an accepted caption."))
         self.assertEqual((row.state, row.error_category, row.retryable), ("failed", "provider", True))
         self.assertFalse(row.file)
 
     def test_invalid_caption_roles_fail_before_dispatching_flux(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         self.caption_patch.stop()
         for role_field in ({}, {"role": "user"}, {"role": "system"}, {"role": "tool"}):
             with self.subTest(role_field=role_field), transaction.atomic():
@@ -404,7 +404,7 @@ class IllustrationTests(TestCase):
         start = timezone.now()
         for elapsed in (25, 31):
             with self.subTest(elapsed=elapsed), patch.object(timezone, "now", return_value=start) as clock:
-                self.ready(self.vocabulary(word=f"word-{elapsed}"))
+                self.ready(self.card(word=f"word-{elapsed}"))
 
                 def caption(profile, instruction, payload):
                     self.assertEqual(profile.timeout, 30)
@@ -423,7 +423,7 @@ class IllustrationTests(TestCase):
     def test_render_rechecks_claim_and_reference_after_caption(self):
         for invalidated in ("claim", "reference"):
             with self.subTest(invalidated=invalidated):
-                card = self.ready(self.vocabulary(word=invalidated))
+                card = self.ready(self.card(word=invalidated))
                 pk, claim = self.processing()
                 replacement = uuid.uuid4()
 
@@ -445,7 +445,7 @@ class IllustrationTests(TestCase):
                     self.assertEqual(row.state, "skipped")
 
     def test_stale_publication_cannot_replace_a_newer_image(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         pk, claim = self.processing()
         ExampleIllustration.objects.filter(pk=pk).update(claim=uuid.uuid4())  # an explicit retry rotated the claim
         illustrations.publish_illustration(pk, claim, webp_image(), "")
@@ -454,14 +454,14 @@ class IllustrationTests(TestCase):
         self.assertFalse(list(self.folder.glob(f"{pk}.{claim.hex}.webp")))
 
     def test_publication_rejects_images_that_lost_eligibility_during_dispatch(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         pk, claim = self.processing()
         ExampleIllustration.objects.filter(pk=pk).update(deadline=timezone.now()-timedelta(seconds=1))
         illustrations.publish_illustration(pk, claim, marker_webp(b"late"), "")  # direct publish: never decoded
         row = ExampleIllustration.objects.get(pk=pk)
         self.assertNotEqual(row.state, "done")
         self.assertFalse((self.folder/f"{pk}.{claim.hex}.webp").exists())
-        lost = self.ready(self.vocabulary(word="lost"))
+        lost = self.ready(self.card(word="lost"))
         pk, claim = self.processing()
         Card.objects.filter(pk=lost.pk).update(active_pair=None)  # the last reference disappears mid-call
         illustrations.publish_illustration(pk, claim, marker_webp(b"orphan"), "")
@@ -471,7 +471,7 @@ class IllustrationTests(TestCase):
         self.assertFalse(list(self.folder.glob("*.webp")))
 
     def test_a_directory_sync_failure_fails_the_row_without_publishing(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         original = os.fsync
         calls = []
         def flaky(fd):
@@ -486,7 +486,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_a_stalled_render_occupies_only_the_illustration_slot(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         work.claim_speech()  # a stalled speech execution occupies its dedicated slot
         self.assertIsNotNone(illustrations.claim_illustration())  # the render occupies its own slot
         p = review.next_question(self.user, self.deck)
@@ -496,7 +496,7 @@ class IllustrationTests(TestCase):
         self.assertEqual(SpeechClip.objects.filter(state="processing").count(), 1)
 
     def test_a_disabled_endpoint_never_dispatches_the_queued_backlog(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         row = self.row(card)
         with patch.dict(os.environ, {"ILLUSTRATION_ENDPOINT": ""}):
             self.assertFalse(illustrations.illustration_enabled())
@@ -507,13 +507,13 @@ class IllustrationTests(TestCase):
         self.assertIsNotNone(illustrations.claim_illustration())  # re-enabled: preserved work serves
 
     def test_a_failed_retry_yields_to_newly_saved_revisions(self):
-        broken = self.ready(self.vocabulary(word="broken"))
+        broken = self.ready(self.card(word="broken"))
         ExampleIllustration.objects.filter(pk=self.row(broken).pk).update(
             state="failed", error="boom", error_category="provider", retryable=True)
         call_command("queue_example_illustrations", self.user.username, stdout=self.output)
         retried = self.row(broken)
         self.assertEqual((retried.state, retried.backfill), ("queued", True))
-        later = self.ready(self.vocabulary(word="later"))  # a fresh revision saved after the retry
+        later = self.ready(self.card(word="later"))  # a fresh revision saved after the retry
         self.assertEqual(self.row(later).backfill, False)
         self.assertEqual(illustrations.claim_illustration()[0], self.row(later).pk)  # fresh work first
         self.assertEqual(illustrations.claim_illustration()[0], retried.pk)
@@ -543,9 +543,9 @@ class IllustrationTests(TestCase):
     # --- Backfill command ---------------------------------------------------------------------
 
     def test_backfill_previews_limits_retries_and_coalesces(self):
-        done = self.ready(self.vocabulary())
-        missing = self.ready(self.vocabulary(word="missing"))
-        broken = self.ready(self.vocabulary(word="broken"))
+        done = self.ready(self.card())
+        missing = self.ready(self.card(word="missing"))
+        broken = self.ready(self.card(word="broken"))
         foreign_deck = __import__("learning.models", fromlist=["Deck"]).Deck.objects.create(owner=self.other, name="Elsewhere")
         foreign = self.ready(authoring.save_card(foreign_deck, VOCAB))
         self.row(foreign).delete()
@@ -582,7 +582,7 @@ class IllustrationTests(TestCase):
         self.assertEqual((self.folder/previous.file).read_bytes(), webp_image())
 
     def test_backfill_requires_a_configured_endpoint(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         with patch.dict(os.environ, {"ILLUSTRATION_ENDPOINT": ""}):
             with self.assertRaises(Exception):
                 call_command("queue_example_illustrations", self.user.username, stdout=self.output)
@@ -591,7 +591,7 @@ class IllustrationTests(TestCase):
     # --- Retention and cleanup ----------------------------------------------------------------
 
     def test_cleanup_keeps_referenced_and_retires_abandoned_images(self):
-        active = self.ready(self.vocabulary())
+        active = self.ready(self.card())
         active_row = self.row(active)
         # An older pinned cue keeps its image.
         p = review.next_question(self.user, self.deck)
@@ -600,12 +600,12 @@ class IllustrationTests(TestCase):
         self.assertEqual(active.cue_pair_id, p.snapshot["pair_id"])
         pinned = ExampleIllustration.objects.get(pair_id=p.snapshot["pair_id"])
         # An abandoned revision has no reference; the grace starts, nothing retires yet.
-        abandoned = self.ready(self.vocabulary(word="abandoned"))
+        abandoned = self.ready(self.card(word="abandoned"))
         abandoned_row = self.row(abandoned)
         Card.objects.filter(pk=abandoned.pk).update(active_pair=None)
         self.assertFalse(work.speech_referenced(abandoned_row.pair))
         # An archived card keeps its image.
-        archived = self.ready(self.vocabulary(word="archived"))
+        archived = self.ready(self.card(word="archived"))
         archived_row = self.row(archived)
         authoring.archive_card(archived, True)
         for row in (pinned, abandoned_row, archived_row):
@@ -640,7 +640,7 @@ class IllustrationTests(TestCase):
         self.assertTrue(ExampleIllustration.objects.filter(pk=archived_row.pk).exists())
 
     def test_cleanup_respects_the_retention_boundary_and_a_returning_reference(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         row = self.run_render(lambda *a: (webp_image(), ""))
         Card.objects.filter(pk=card.pk).update(active_pair=None)  # abandon the revision
         illustrations.cleanup_illustrations()  # the grace starts now, whatever the image's earlier history
@@ -655,7 +655,7 @@ class IllustrationTests(TestCase):
         self.assertFalse(ExampleIllustration.objects.filter(pk=row.pk).exists())
         self.assertFalse((self.folder/row.file).exists())
         # A returning reference resets the grace before retirement completes.
-        second = self.ready(self.vocabulary(word="returning"))
+        second = self.ready(self.card(word="returning"))
         Card.objects.filter(pk=second.pk).update(active_pair=None)
         illustrations.cleanup_illustrations()
         self.assertIsNotNone(ExampleIllustration.objects.get(pk=self.row(second).pk).unreferenced_at)

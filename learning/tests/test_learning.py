@@ -39,7 +39,7 @@ _fixture_words = count(1)
 
 
 def ready_card(deck, **overrides):
-    """Synchronous Ready Vocabulary fixture; a unique word avoids duplicate rejection."""
+    """Synchronous Ready card fixture; a unique word avoids duplicate rejection."""
     fields = {**VOCAB, "word": overrides.pop("word", f"fixture word {next(_fixture_words)}"), **overrides}
     card = authoring.save_card(deck, fields)
     job = card.generation_jobs.get(mode="initial")
@@ -75,7 +75,7 @@ class LearningTests(TestCase):
     def ready_card(self, **overrides):
         return ready_card(self.deck, **overrides)
 
-    def vocabulary(self, **overrides):
+    def card(self, **overrides):
         return authoring.save_card(self.deck, {**VOCAB, **overrides})
 
     def ready(self, card):
@@ -105,7 +105,7 @@ class LearningTests(TestCase):
 
     def test_csv_duplicate_and_independent_atomic_rollback(self):
         """ENTRY-CSV-DEDUP / ENTRY-CSV-ROLLBACK: absent valid rows precede an invalid row."""
-        content = Path("docs/examples/vocabulary-cards.csv").read_bytes()
+        content = Path("docs/examples/cards.csv").read_bytes()
         created, skipped = authoring.import_csv(self.deck, b"\xef\xbb\xbf"+content)
         jobs = GenerationJob.objects.count()
         self.assertEqual((created, skipped), (3, 0))
@@ -157,16 +157,17 @@ class LearningTests(TestCase):
             with self.assertRaises(ValidationError):
                 authoring.import_csv(self.deck, invalid)
         with self.assertRaises(ValidationError):
-            self.vocabulary(target_language="Spanish", native_language="Spanish")
+            self.card(target_language="Spanish", native_language="Spanish")
         for target,native in authoring.LANGUAGE_PAIRS:
-            self.vocabulary(word=target+native, target_language=target, native_language=native)
+            self.card(word=target+native, target_language=target, native_language=native)
         self.assertEqual(Card.objects.count(), 4)
 
     def test_safe_markdown_identity_and_literal_blank_markers(self):
-        text = Path("docs/specs/v1.md").read_text()
-        fixture = text.split("F-MD is this exact",1)[1].split("~~~~markdown\n",1)[1].split("\n~~~~",1)[0]
+        # ADR 0007 removed the Generic fixtures from the spec; legacy explanations may still
+        # contain retired Cloze markers, which must render as literal text.
+        fixture = "Use **{{blank}}**, then <u>{{blank}}</u>.\n\nLiteral marker: \\{{blank}}."
         output = render(fixture)
-        self.assertIn("{{blank}}", output.html)  # retired Cloze markers stay literal text
+        self.assertIn("{{blank}}", output.html)
         for raw in ['<script>alert(1)</script>', '<u onclick="bad()">text</u>', '<img src=x onerror=bad()>', '[x](javascript:alert(1))']:
             html = render(raw).html
             self.assertNotIn("<script>", html); self.assertNotIn("<img", html); self.assertNotIn("<u ", html)
@@ -179,7 +180,7 @@ class LearningTests(TestCase):
 
     def test_first_preparation_failure_keeps_source_out_of_queue(self):
         """PREP-INITIAL / GEN-UNSTARTED."""
-        card = self.vocabulary(); job = card.generation_jobs.get()
+        card = self.card(); job = card.generation_jobs.get()
         self.assertFalse(card.ready); self.assertFalse(review.available(self.user).exists())
         self.assertIsNone(job.started_at);self.assertIsNone(job.deadline)
         later=timezone.now()+timedelta(days=1)
@@ -226,7 +227,7 @@ class LearningTests(TestCase):
         self.assertEqual(GenerationJob.objects.filter(state="queued",deadline__isnull=True).count(),1198)
 
     def test_assessment_keeps_submission_deadline_and_queue_priority(self):
-        self.vocabulary()
+        self.card()
         self.ready_card();a=review.submit(self.present(),"speak",1,"unused")
         deadline=a.deadline
         with patch("learning.work.timezone.now",return_value=a.submitted_at+timedelta(seconds=10)):
@@ -421,16 +422,16 @@ class LearningTests(TestCase):
             job=card.generation_jobs.get()
             job.state="failed";job.error_category="timeout";job.provenance={"model":"previous-dispatch"};job.save()
             return job
-        first=failed(self.vocabulary())
-        duplicate=failed(self.vocabulary(word="duplicate"))
+        first=failed(self.card())
+        duplicate=failed(self.card(word="duplicate"))
         newest=authoring.new_generation(duplicate.card);newest.state="failed";newest.save()
-        busy=failed(self.vocabulary(word="already-waiting"));authoring.new_generation(busy.card)
-        changed=self.vocabulary(word="revised");old=failed(changed)
+        busy=failed(self.card(word="already-waiting"));authoring.new_generation(busy.card)
+        changed=self.card(word="revised");old=failed(changed)
         authoring.save_card(self.deck, {**VOCAB,"word":"revised","explanation":"A new sense."},changed)
-        archived=failed(self.vocabulary(word="archived"));Card.objects.filter(pk=archived.card_id).update(archived=True)
+        archived=failed(self.card(word="archived"));Card.objects.filter(pk=archived.card_id).update(archived=True)
         foreign_deck=Deck.objects.create(owner=self.other,name="Private")
         foreign=failed(authoring.save_card(foreign_deck, VOCAB))
-        ready=self.ready(self.vocabulary(word="ready"));self.score(ready,"E")
+        ready=self.ready(self.card(word="ready"));self.score(ready,"E")
         before_cards=list(Card.objects.order_by("pk").values())
         before_reviews=list(ScoredReview.objects.values())
         output=io.StringIO()
@@ -455,7 +456,7 @@ class LearningTests(TestCase):
         with self.assertRaises(CommandError):call_command("requeue_preparation","missing-user",stdout=output)
 
     def test_cancelled_generation_does_not_dispatch_or_commit(self):
-        card=self.vocabulary();receipt=work.claim_work()
+        card=self.card();receipt=work.claim_work()
         from learning.providers import Profile
         def cancel(*args):
             authoring.archive_card(card,True)
@@ -467,7 +468,7 @@ class LearningTests(TestCase):
         self.assertFalse(ExamplePair.objects.exists())
 
     def test_generation_retry_waits_then_starts_a_fresh_execution(self):
-        card=self.vocabulary();receipt=work.claim_work();job=card.generation_jobs.get()
+        card=self.card();receipt=work.claim_work();job=card.generation_jobs.get()
         GenerationJob.objects.filter(pk=job.pk).update(provenance={"model":"old"})
         with patch("learning.work.timezone.now",return_value=job.deadline):
             job=work.retry_generation(job)
@@ -484,7 +485,7 @@ class LearningTests(TestCase):
 
     def test_generation_claim_crash_replay_and_old_source(self):
         """GEN-CLAIMED / GEN-COMMITTED / GEN-STALE."""
-        card = self.vocabulary(); work.claim_work();job=card.generation_jobs.get();old=job.claim
+        card = self.card(); work.claim_work();job=card.generation_jobs.get();old=job.claim
         job.deadline=timezone.now()-timedelta(seconds=1); job.save()
         job=work.retry_generation(job);work.claim_work();job.refresh_from_db()
         self.assertIsNone(work.save_pair(job.pk,old,PAIR,{}))
@@ -512,7 +513,7 @@ class LearningTests(TestCase):
         self.assertEqual(review.exit_attempt(a).grade,"A")
 
     def test_front_does_not_leak_reference_or_hidden_pair(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         card.direction_block=["production","recognition"]; card.save()
         p=self.present(card)
         response=self.client.get(reverse("presentation",args=[p.pk]))
@@ -523,8 +524,8 @@ class LearningTests(TestCase):
         self.assertIn("misunderstanding",response.json()["back_html"])
         self.assertEqual(a.presentation.snapshot["language"],"English")
 
-    def test_vocabulary_back_uses_authored_target_and_explanation_for_legacy_and_new_reviews(self):
-        card=self.ready(self.vocabulary())
+    def test_card_back_uses_authored_target_and_explanation_for_legacy_and_new_reviews(self):
+        card=self.ready(self.card())
         card.direction_block=["recognition","production"];card.save()
         p=self.present(card)
         self.assertEqual(p.snapshot["reference"],card.word)
@@ -545,7 +546,7 @@ class LearningTests(TestCase):
         p.refresh_from_db();self.assertEqual(p.snapshot["gloss"],"A legacy generated native definition")
 
     def test_example_correction_preserves_held_question_then_replaces_retained_cue(self):
-        card=self.ready(self.vocabulary());self.score(card,"E");card.refresh_from_db()
+        card=self.ready(self.card());self.score(card,"E");card.refresh_from_db()
         p=self.present(card);card.refresh_from_db()
         frozen=p.snapshot.copy()
         before={key:getattr(card,key) for key in ["fsrs","due","deferred_until","collection","streak",
@@ -575,7 +576,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.pairs.count(),3)
 
     def test_example_correction_is_source_fenced_and_keeps_submissions_in_other_scopes(self):
-        card=self.ready(self.vocabulary());p=review.next_question(self.user)
+        card=self.ready(self.card());p=review.next_question(self.user)
         a=self.spoken(p);frozen=p.snapshot.copy()
         card.refresh_from_db();old_pair=card.active_pair_id
         pair=work.save_corrected_pair(card.pk,card.source_version,old_pair,PAIR,{})
@@ -591,7 +592,7 @@ class LearningTests(TestCase):
         next_p=self.present(card);self.assertEqual(next_p.snapshot["pair_id"],pair.pk)
 
     def test_reviewed_rotation_with_frozen_question_drives_generate_and_preserves_held_state(self):
-        card=self.ready(self.vocabulary());self.score(card,"E");card.refresh_from_db()
+        card=self.ready(self.card());self.score(card,"E");card.refresh_from_db()
         job=card.generation_jobs.get(mode="rotation",state="queued")
         p=self.present(card);card.refresh_from_db();frozen=p.snapshot.copy()
         old_pair_id=card.active_pair_id
@@ -636,7 +637,7 @@ class LearningTests(TestCase):
         self.assertEqual(fresh.snapshot["direction"],frozen["direction"])
 
     def test_reviewed_rotation_adopts_the_reviewed_pair_when_no_question_holds_the_cue(self):
-        card=self.ready(self.vocabulary());self.score(card,"E");card.refresh_from_db()
+        card=self.ready(self.card());self.score(card,"E");card.refresh_from_db()
         job=card.generation_jobs.get(mode="rotation",state="queued")
         self.assertIsNone(card.cue_pair_id)  # the E cycle released the cue; no presentation holds the old pair
         job.state="processing";job.started_at=timezone.now();job.deadline=job.started_at+timedelta(seconds=300);job.save()
@@ -665,13 +666,13 @@ class LearningTests(TestCase):
     def test_refresh_command_scopes_ready_cards_and_retries_only_remaining_failures(self):
         current={"prompt_version":PROMPT_VERSIONS["GENERATOR"],
                  "reviewer":{"prompt_version":PROMPT_VERSIONS["EXAMPLE_REVIEWER"],"verdict":"accept","issues":[]}}
-        ready=self.ready(self.vocabulary())
+        ready=self.ready(self.card())
         pair=ready.active_pair;pair.provenance=dict(current);pair.save()
-        second=self.ready(self.vocabulary(word="another"))  # helper provenance is legacy: refresh-eligible
-        legacy=self.ready(self.vocabulary(word="legacy"))
-        old_reviewer=self.ready(self.vocabulary(word="old-reviewer"))
+        second=self.ready(self.card(word="another"))  # helper provenance is legacy: refresh-eligible
+        legacy=self.ready(self.card(word="legacy"))
+        old_reviewer=self.ready(self.card(word="old-reviewer"))
         stale=old_reviewer.active_pair;stale.provenance={**current,"reviewer":{"prompt_version":"example-review-v0"}};stale.save()
-        self.vocabulary(word="not-ready")
+        self.card(word="not-ready")
         foreign_deck=Deck.objects.create(owner=self.other,name="Private")
         foreign=self.ready(authoring.save_card(foreign_deck, VOCAB))
         output=io.StringIO()
@@ -930,7 +931,7 @@ class LearningTests(TestCase):
     def test_learning_d_uses_one_to_three_days_and_preserves_memory_and_replay(self):
         from fsrs import Card as MemoryCard,Rating,Scheduler,State
         for days in [1,2,3]:
-            card=self.ready(self.vocabulary()) if days==2 else self.ready_card(word=f"First D fixture {days}?")
+            card=self.ready(self.card()) if days==2 else self.ready_card(word=f"First D fixture {days}?")
             with patch("learning.review.Scheduler",return_value=Scheduler(enable_fuzzing=False)),patch(
                     "learning.review.random.randint",return_value=days) as jitter:
                 a=self.score(card,"D",duration=90)
@@ -1057,7 +1058,7 @@ class LearningTests(TestCase):
         from datetime import datetime, timezone as tz
         start=datetime(2030,1,1,12,tzinfo=tz.utc)
         with patch("learning.review.timezone.now",return_value=start):
-            card=self.ready(self.vocabulary())
+            card=self.ready(self.card())
             p=self.present()
             before=(card.due,card.fsrs,card.progress_version,card.collection,card.streak,card.direction_index)
             result=review.submit(p,"skip")
@@ -1108,7 +1109,7 @@ class LearningTests(TestCase):
         Card.objects.filter(pk__in=[future.pk,future_forgot.pk]).update(due=now+timedelta(days=1))
         Card.objects.filter(pk=future_forgot.pk).update(collection="Forgot",review_count=1)
         Card.objects.filter(pk=paused.pk).update(deferred_until=now+timedelta(minutes=30))
-        self.vocabulary()
+        self.card()
         archived=self.ready_card(word="Archived card");authoring.archive_card(archived,True)
         other_deck=Deck.objects.create(owner=self.user,name="Another active deck")
         other_card=ready_card(other_deck)
@@ -1127,7 +1128,7 @@ class LearningTests(TestCase):
 
     def test_new_ready_cards_join_without_changing_displayed_question(self):
         for index in range(6): self.ready_card(word=f"Ready card {index}")
-        waiting=self.vocabulary()
+        waiting=self.card()
         before=list(review.queue(self.user,self.deck).values_list("pk",flat=True))
         self.assertNotIn(waiting.pk,before)
         p=self.present();frozen=(p.pk,p.snapshot,p.budget,p.created_at)
@@ -1140,7 +1141,7 @@ class LearningTests(TestCase):
         self.assertEqual(Presentation.objects.count(),1)
 
     def test_empty_practice_rechecks_ready_cards_and_snoozed_availability(self):
-        waiting=self.vocabulary()
+        waiting=self.card()
         url=reverse("practice")+f"?deck={self.deck.pk}"
         response=self.client.get(url)
         self.assertContains(response,"Nothing to practice right now.")
@@ -1182,7 +1183,7 @@ class LearningTests(TestCase):
         data=validate_pair({"target_sentence":"I use a computer to <focus>compute</focus> the total.",
             "native_sentence":"我用计算机<focus>计算</focus>总数。"},"compute","Chinese")
         for direction in ["recognition","production"]:
-            card=self.vocabulary(word="compute",explanation="Calculate a result using numbers.")
+            card=self.card(word="compute",explanation="Calculate a result using numbers.")
             job=card.generation_jobs.get();job.state="processing";job.started_at=timezone.now()
             job.deadline=job.started_at+timedelta(seconds=300);job.save()
             pair=work.save_pair(job.pk,job.claim,data,{"model":"controlled fixture"})
@@ -1202,7 +1203,7 @@ class LearningTests(TestCase):
         for direction,last in product(["recognition","production"],"DE"):
             with self.subTest(direction=direction,last=last):
                 other="production" if direction=="recognition" else "recognition"
-                card=self.ready(self.vocabulary(word=f"normal-{direction}-{last}"))
+                card=self.ready(self.card(word=f"normal-{direction}-{last}"))
                 index=0 if last=="D" else 1
                 card.direction_block=[direction,other] if index==0 else [other,direction]
                 card.direction_index=index;card.save()
@@ -1236,7 +1237,7 @@ class LearningTests(TestCase):
         for direction,entry,last in product(["recognition","production"],"AB","DE"):
             with self.subTest(direction=direction,entry=entry,last=last):
                 other="production" if direction=="recognition" else "recognition"
-                card=self.ready(self.vocabulary(word=f"forgot-{direction}-{entry}-{last}"))
+                card=self.ready(self.card(word=f"forgot-{direction}-{entry}-{last}"))
                 index=0 if entry=="A" else 1
                 card.direction_block=[direction,other] if index==0 else [other,direction]
                 card.direction_index=index;card.save()
@@ -1273,7 +1274,7 @@ class LearningTests(TestCase):
                 card.archived=True;card.save(update_fields=["archived"])
 
     def test_incomplete_direction_survives_neutral_actions_and_stale_tabs(self):
-        card=self.ready(self.vocabulary());card.direction_block=["recognition","production"];card.save()
+        card=self.ready(self.card());card.direction_block=["recognition","production"];card.save()
         self.score(card,"C");card.refresh_from_db()
         p=self.present(card);other_scope=review.next_question(self.user)
         card.refresh_from_db()
@@ -1303,7 +1304,7 @@ class LearningTests(TestCase):
 
     def test_direction_slots_and_pair_lock_race(self):
         """DIRECTION-BLOCK / PAIR-ROTATION / PAIR-LOCK-RACE."""
-        card=self.ready(self.vocabulary()); original=card.active_pair_id
+        card=self.ready(self.card()); original=card.active_pair_id
         self.score(card,"E"); card.refresh_from_db()
         job=card.generation_jobs.get(mode="rotation",state="queued")
         p=self.present(card); frozen=p.snapshot.copy(); version=card.progress_version
@@ -1320,7 +1321,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.direction_index,2)
 
     def test_pair_activation_before_question_preserves_progress(self):
-        card=self.ready(self.vocabulary()); self.score(card,"E"); card.refresh_from_db()
+        card=self.ready(self.card()); self.score(card,"E"); card.refresh_from_db()
         job=card.generation_jobs.get(mode="rotation",state="queued"); job.state="processing"; job.started_at=timezone.now(); job.deadline=job.started_at+timedelta(seconds=300); job.save()
         pair=work.save_pair(job.pk,job.claim,{**PAIR,"target_sentence":"Another misunderstanding arose."},{})
         before=(card.fsrs,card.progress_version,card.collection,card.streak,card.direction_index,ScoredReview.objects.count())
@@ -1331,14 +1332,14 @@ class LearningTests(TestCase):
 
     def test_forgot_rotation_third_d_vs_e(self):
         for last in ["D","E"]:
-            card=self.ready(self.vocabulary(word="word-"+last)); self.score(card,"B")
+            card=self.ready(self.card(word="word-"+last)); self.score(card,"B")
             for grade in ["E","E",last]:
                 self.score(card,grade); card.refresh_from_db()
                 self.assertEqual(bool(card.rotation_token),card.collection=="Normal" and grade=="E")
 
     def test_independent_same_word_cards_preserve_other_progress(self):
-        first=self.ready(self.vocabulary(word="bank",explanation="Land beside a river"))
-        second=self.ready(self.vocabulary(word="bank",explanation="A financial institution"))
+        first=self.ready(self.card(word="bank",explanation="Land beside a river"))
+        second=self.ready(self.card(word="bank",explanation="A financial institution"))
         p=self.present()
         untouched=second if p.card_id==first.pk else first
         before=(untouched.fsrs,untouched.due,untouched.active_pair_id,untouched.deferred_until)
@@ -1401,7 +1402,7 @@ class LearningTests(TestCase):
             self.assertEqual(ScoredReview.objects.count(),index)
 
     def test_ownership_all_surfaces_and_post_csrf(self):
-        card=self.ready_card(); p=self.present(); job=self.vocabulary().generation_jobs.get()
+        card=self.ready_card(); p=self.present(); job=self.card().generation_jobs.get()
         self.client.force_login(self.other)
         for name,args in [("deck",[self.deck.pk]),("card",[card.pk]),("presentation",[p.pk]),("status",[p.pk]),
                           ("deck_edit",[self.deck.pk]),("csv_import",[self.deck.pk])]:
@@ -1452,12 +1453,12 @@ class LearningTests(TestCase):
         return calls
 
     def test_manual_regeneration_request_visibility_and_fences(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         html=self.client.get(reverse("card",args=[card.pk])).content.decode()
         self.assertIn("Regenerate examples",html)
         self.assertIn(f'name="source_version" value="{card.source_version}"',html)
         self.assertIn(f'name="pair_id" value="{card.active_pair_id}"',html)
-        plain=self.vocabulary(word="plain not ready")  # not Ready: no regeneration button or accepted request
+        plain=self.card(word="plain not ready")  # not Ready: no regeneration button or accepted request
         self.assertNotIn("Regenerate examples",self.client.get(reverse("card",args=[plain.pk])).content.decode())
         self.assertEqual(self.client.get(reverse("example_regenerate",args=[card.pk])).status_code,405)
         self.client.force_login(self.other)
@@ -1468,11 +1469,11 @@ class LearningTests(TestCase):
         unsafe=Client(enforce_csrf_checks=True);unsafe.force_login(self.user)
         self.assertEqual(unsafe.post(reverse("example_regenerate",args=[card.pk]),
             {"source_version":card.source_version,"pair_id":card.active_pair_id}).status_code,403)
-        preparing=self.vocabulary(word="preparing")  # not ready yet and no active pair
+        preparing=self.card(word="preparing")  # not ready yet and no active pair
         deckless_deck=Deck.objects.create(owner=self.user,name="Archived deck")
         in_archived_deck=self.ready(authoring.save_card(deckless_deck, dict(VOCAB,word="archived-deck")))
         authoring.archive_deck(deckless_deck,True)
-        archived=self.ready(self.vocabulary(word="archived"));authoring.archive_card(archived,True)
+        archived=self.ready(self.card(word="archived"));authoring.archive_card(archived,True)
         fences=[(card.pk,{"source_version":card.source_version+1,"pair_id":card.active_pair_id}),
                 (card.pk,{"source_version":card.source_version,"pair_id":card.active_pair_id+1}),
                 (card.pk,{}),(plain.pk,{"source_version":1,"pair_id":1}),
@@ -1486,11 +1487,11 @@ class LearningTests(TestCase):
         self.assertContains(response,"out of date")
         readiness=self.client.post(reverse("example_regenerate",args=[preparing.pk]),
             {"source_version":preparing.source_version,"pair_id":12345},follow=True)
-        self.assertContains(readiness,"Only a Ready Vocabulary card")
+        self.assertContains(readiness,"Only a Ready card")
         self.assertEqual(GenerationJob.objects.filter(mode="manual").count(),0)
 
     def test_manual_regeneration_coalesces_duplicates_and_retry_keeps_identity(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         data={"source_version":card.source_version,"pair_id":card.active_pair_id}
         self.assertTrue(self.client.post(reverse("example_regenerate",args=[card.pk]),data))
         job=card.generation_jobs.get(mode="manual")
@@ -1518,7 +1519,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.generation_jobs.filter(mode="manual",provenance__requested_pair_id=pair.pk).count(),1)
 
     def test_manual_regeneration_pipeline_applies_and_preserves_everything(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         p=self.present(card)  # an open practice question holds the current pair
         card.refresh_from_db()
         frozen=p.snapshot.copy();old_pair_id=card.active_pair_id
@@ -1551,7 +1552,7 @@ class LearningTests(TestCase):
         self.assertEqual(ScoredReview.objects.count(),0)
 
     def test_manual_work_and_rotation_stay_independent_through_both_orders(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         p1=self.present(card)
         self.score(card,"E");card.refresh_from_db()
         token=card.rotation_token
@@ -1602,7 +1603,7 @@ class LearningTests(TestCase):
         self.assertEqual(token3,auto3.token)
 
     def test_activation_first_supersedes_the_late_manual_result(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         p=self.present(card)
         self.score(card,"E");card.refresh_from_db()
         rotation=card.generation_jobs.get(mode="rotation",state="queued")
@@ -1631,7 +1632,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.generation_jobs.filter(mode="manual").count(),2)
 
     def test_manual_repeated_sentences_fail_and_retry_keeps_request_identity(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         old_pair_id=card.active_pair_id
         job=self.claim_manual(self.manual_regeneration(card))
         with self.assertRaises(StageError) as failure:
@@ -1654,7 +1655,7 @@ class LearningTests(TestCase):
         self.assertNotEqual(card.active_pair_id,old_pair_id)
 
     def test_operator_correction_keeps_cancelling_rotation_but_manual_path_preserves_it(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         self.score(card,"E");card.refresh_from_db()
         operator_save=work.save_corrected_pair(card.pk,card.source_version,card.active_pair_id,
             {**PAIR,"native_sentence":"那次误会很小。","native_highlight_start":2},{})
@@ -1673,7 +1674,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.generation_jobs.filter(mode="rotation",state="queued").count(),1)
 
     def test_manual_save_is_atomic_replay_and_claim_fenced(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         old_pair_id=card.active_pair_id
         p=self.present(card)  # a held question exercises the frozen-cue branch inside the save
         job=self.claim_manual(self.manual_regeneration(card))
@@ -1704,7 +1705,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.pairs.count(),2)
 
     def test_manual_result_is_superseded_when_the_base_pair_races_the_provider(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         old_pair_id=card.active_pair_id
         p=self.present(card)
         job=self.claim_manual(self.manual_regeneration(card))
@@ -1730,7 +1731,7 @@ class LearningTests(TestCase):
         self.assertEqual(job.state,"cancelled")
         # source edits and archive invalidate outstanding requests outright
         for word in ["stale-source","archived-request"]:
-            raced=self.ready(self.vocabulary(word=word))
+            raced=self.ready(self.card(word=word))
             pending=self.claim_manual(self.manual_regeneration(raced))
             if word=="stale-source":
                 authoring.save_card(raced.deck, dict(VOCAB,word=word,explanation="A changed meaning for the same word."),raced)
@@ -1748,7 +1749,7 @@ class LearningTests(TestCase):
 
     def test_obsolete_failure_and_expiry_terminate_as_superseded(self):
         for expire in [False,True]:
-            card=self.ready(self.vocabulary(word=f"obsolete-{expire}"))
+            card=self.ready(self.card(word=f"obsolete-{expire}"))
             job=self.claim_manual(self.manual_regeneration(card))
             claim=job.claim
             replacement=work.save_corrected_pair(card.pk,card.source_version,card.active_pair_id,
@@ -1770,7 +1771,7 @@ class LearningTests(TestCase):
     def test_failed_request_before_supersession_shows_superseded_information(self):
         previous=None
         for activate in [False,True]:
-            card=self.ready(self.vocabulary(word=f"failed-then-{activate}"))
+            card=self.ready(self.card(word=f"failed-then-{activate}"))
             if previous is not None:                 # keep the earlier card out of the shared queue
                 Card.objects.filter(pk=previous.pk).update(due=timezone.now()+timedelta(days=30),deferred_until=None)
             previous=card
@@ -1802,7 +1803,7 @@ class LearningTests(TestCase):
             self.assertEqual(fresh.provenance["requested_pair_id"],card.active_pair_id)
 
     def test_detail_reconciliation_preserves_new_request_after_stale_card_read(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         completed=self.claim_manual(self.manual_regeneration(card))
         self.run_pipeline(completed,self.MANUAL_CANDIDATE)
         card.refresh_from_db()
@@ -1852,7 +1853,7 @@ class LearningTests(TestCase):
         self.assertEqual(old.claim,cancelled_claim)  # repeated refresh does not re-cancel terminal work
 
     def test_manual_regeneration_preserves_future_due_and_active_skip_deferral(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         for protection,candidate in [("future-due",self.MANUAL_CANDIDATE),("skip",self.AUTO_CANDIDATE)]:
             with self.subTest(protection=protection):
                 due=timezone.now()+(timedelta(days=2) if protection=="future-due" else -timedelta(seconds=1))
@@ -1879,7 +1880,7 @@ class LearningTests(TestCase):
                 self.assertEqual(ScoredReview.objects.count(),0)
 
     def test_manual_correction_preserves_scores_frozen_scopes_and_direction(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         self.score(card,"B")                     # enters Forgot and retains the cue/direction
         self.score(card,"D")                     # an earned reinforcement streak in Forgot
         card.refresh_from_db()
@@ -1948,7 +1949,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.direction_index,direction[1])
 
     def test_manual_lifecycle_preserves_done_failed_and_running_automatic_work(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         self.score(card,"E");card.refresh_from_db()
         done=card.generation_jobs.get(mode="rotation",state="queued")
         self.claim_manual(done)
@@ -2022,7 +2023,7 @@ class LearningTests(TestCase):
         self.assertEqual(card.active_pair_id,failed_manual.result_id)  # the current examples were kept
 
     def test_superseded_request_shows_fallback_and_manual_status_stays_visible(self):
-        card=self.ready(self.vocabulary())
+        card=self.ready(self.card())
         job=self.claim_manual(self.manual_regeneration(card))
         # a newer automatic rotation job must not hide the active manual status
         self.score(card,"E");card.refresh_from_db()

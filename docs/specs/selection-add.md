@@ -1,7 +1,7 @@
 # Selection add and personal Settings
 
 This development increment implements [issue #10](https://github.com/brianlan/Vocab-Learn/issues/10).
-It reuses [Vocabulary creation and completion](vocabulary-creation.md); no provider prompt, practice rule or
+It reuses [card creation and completion](vocabulary-creation.md); no provider prompt, practice rule or
 global duplicate policy changes. Production deployment requires a separate explicit request.
 
 ## Using selection add
@@ -12,7 +12,7 @@ private Deck and a temporary language pair. With a valid remembered destination,
 First use or an unavailable remembered Deck requires **Choose a deck**, not a silent first-Deck default. Without
 an active Deck, the picker links to the existing **Create a deck** page.
 
-Eligible content includes Generic questions/reference answers/explanations, Vocabulary expressions/definitions/synonyms,
+Eligible content includes card expressions, definitions, synonyms and explanations,
 each example sentence, unanswered practice cues, revealed answers and available transcripts. Inline formatting may span
 one selection inside one content region. Editing fields, navigation, controls, hidden content and selections crossing
 regions are excluded. Pronunciation and interface labels are not language-tagged learning regions.
@@ -51,7 +51,7 @@ Supported pairs are English → Chinese, English → Spanish and Spanish → Chi
 1. An explicit temporary picker choice wins for that operation, without changing Settings.
 2. Otherwise reliable metadata describes the **visible selected text**, combined with the configured native language.
    An invalid combination, such as Spanish content with native Spanish, requires an explicit supported pair.
-3. Unknown-language regions, including Generic content and authored/legacy Vocabulary explanations, use the configured
+3. Unknown-language regions, including authored and legacy explanations, use the configured
    default pair. A card's target language does not establish its authored explanation's language. Generated definitions
    retain the target-language tag from existing completion provenance, frozen with the definition on practice backs.
 

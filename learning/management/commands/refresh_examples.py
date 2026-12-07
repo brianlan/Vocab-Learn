@@ -6,7 +6,7 @@ from learning.models import Card
 
 
 class Command(BaseCommand):
-    help = "Correct a learner's Ready Vocabulary examples without resetting progress or changing frozen reviews."
+    help = "Correct a learner's Ready examples without resetting progress or changing frozen reviews."
 
     def add_arguments(self, parser):
         parser.add_argument("username")

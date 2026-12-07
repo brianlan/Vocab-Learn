@@ -13,17 +13,19 @@ from learning.providers import audio_assessment, generate, StageError
 from learning.audio_prompts import assessment_payload
 
 
-def snapshot(kind, direction, question, reference, explanation="", word="", units=1, language=""):
-    return {"kind":kind,"direction":direction,"question_text":question,"reference":reference,"explanation":explanation,
+def snapshot(direction, question, reference, explanation="", word="", units=1, language=""):
+    # Legacy-shaped fields (reference, units) simulate old snapshots; the shared grading
+    # projection strips everything the transport must not see.
+    return {"direction":direction,"question_text":question,"reference":reference,"explanation":explanation,
             "word":word,"units":units,"language":language}
 
 
 def run(audio_dir, task="all"):
-    recognition=snapshot("vocabulary","recognition","A misunderstanding stopped their conversation.","misunderstanding",
+    recognition=snapshot("recognition","A misunderstanding stopped their conversation.","misunderstanding",
         "A problem caused by people understanding each other incorrectly.","misunderstanding",language="Chinese")
-    postpone=snapshot("vocabulary","recognition","We postponed the meeting from Monday to Friday.","postpone",
+    postpone=snapshot("recognition","We postponed the meeting from Monday to Friday.","postpone",
         "Reschedule specifically to a later time, without cancelling.","postpone",language="Chinese")
-    bank=snapshot("vocabulary","production","我们坐在河岸上。","bank","Land beside a river, not a financial institution.","bank",language="English")
+    bank=snapshot("production","我们坐在河岸上。","bank","Land beside a river, not a financial institution.","bank",language="English")
     lest={**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。",
           "explanation":"For fear that something might happen."}
     cases=[           ("RECOGNITION-CHINESE",recognition,"彼此理解错了",["complete"]),
@@ -47,7 +49,7 @@ def run(audio_dir, task="all"):
         ("account","I keep my money in a bank account.","An arrangement with a bank to keep money there and take some out when needed.","账户")]
     lexical_snapshots={}
     for word,question,explanation,response in lexical:
-        context=snapshot("vocabulary","recognition",question,word,explanation,word,language="Chinese")
+        context=snapshot("recognition",question,word,explanation,word,language="Chinese")
         lexical_snapshots[word]=context
         cases.append(("LEXICAL-"+word.upper(),context,response,["complete"]))
     absorb=lexical_snapshots["absorb"]
@@ -58,7 +60,7 @@ def run(audio_dir, task="all"):
          "我们把会议从周一推迟到了周五。",postpone["explanation"]),
         ("misunderstanding","misunderstanding","误会","A misunderstanding stopped their conversation.",
          "一个误会打断了他们的谈话。",recognition["explanation"])]:
-        context={**snapshot("vocabulary","recognition",question,word,explanation,word,language="Chinese"),
+        context={**snapshot("recognition",question,word,explanation,word,language="Chinese"),
                  "target_language":"English","native_language":"Chinese",
                  "target_highlight":spoken,"highlight_start":question.index(spoken)}
         cases.append(("RECOGNITION-REPEATED-"+spoken.upper(),context,spoken,["incorrect"]))
@@ -81,7 +83,7 @@ def run(audio_dir, task="all"):
         ("neuroticism","他的神经质常常让他对小事反应过度。","神经质",
          "A personality trait involving anxiety and emotional instability.","neurocism"),
         ("responsibility","照顾孩子是他的责任。","责任","A duty to take care of someone or something.","responsity")]:
-        context={**snapshot("vocabulary","production",question,word,explanation,word,language="English"),
+        context={**snapshot("production",question,word,explanation,word,language="English"),
                  "native_highlight":highlight,"highlight_start":question.index(highlight),
                  "target_language":"English","native_language":"Chinese"}
         cases.append(("PRODUCTION-WORD-ONLY-"+word.upper(),context,word,["complete"]))
