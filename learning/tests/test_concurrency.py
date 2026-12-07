@@ -18,9 +18,9 @@ from django.db.models.query import QuerySet
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from learning import authoring, providers, review, views, work
-from learning.models import Card, Deck, Attempt, ScoredReview, Presentation, GenerationJob
+from learning.models import Card, Deck, Attempt, ScoredReview, Presentation, GenerationJob, SpeechClip
 from learning.worker import run_worker
-from .test_learning import GENERIC, VOCAB, PAIR, audio_bytes
+from .test_learning import VOCAB, PAIR, audio_bytes, ready_card
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -28,7 +28,7 @@ class ConcurrencyTests(TransactionTestCase):
     def setUp(self):
         self.user=get_user_model().objects.create_user("concurrency")
         self.deck=Deck.objects.create(owner=self.user,name="Concurrent")
-        self.card=authoring.save_card(self.deck,"generic",GENERIC)
+        self.card=ready_card(self.deck)
 
     def presentation(self, deck=None):
         return review.next_question(self.user,deck or self.deck)
@@ -46,7 +46,7 @@ class ConcurrencyTests(TransactionTestCase):
         self.assertEqual(Presentation.objects.count(),1)
 
     def test_deck_progress_stays_coherent_across_committed_restore_and_archive(self):
-        card=authoring.save_card(self.deck,"generic",{**GENERIC,"answer":"four things"})
+        card=ready_card(self.deck, word="four things")
         for _ in range(2):
             attempt=review.submit(self.presentation(),"speak",2)
             self.assertEqual(review.commit_grade(attempt.pk,attempt.claim,"D",[],"Progress fixture.").state,"assessed")
@@ -163,13 +163,14 @@ class ConcurrencyTests(TransactionTestCase):
             card.generation_jobs.update(requested_at=old+timedelta(seconds=index))
         started=time.monotonic();anchor=timezone.now()
         try:
+            SpeechClip.objects.all().delete()  # the setUp fixture queued TTS; this scenario runs no speech endpoint
             endpoint=f"http://127.0.0.1:{server.server_port}/generate"
             with patch.dict(os.environ,{"GENERATOR_ENDPOINT":endpoint,"GENERATOR_API_KEY":"test-only",
                     "EXAMPLE_REVIEWER_ENDPOINT":endpoint,"EXAMPLE_REVIEWER_API_KEY":"test-only","ALLOW_INSECURE_PROVIDER_HTTP":"1"}):
                 run_worker(once=True,concurrency=2)
             elapsed=time.monotonic()-started
-            self.assertEqual(GenerationJob.objects.filter(state="done").count(),1)
-            self.assertEqual(GenerationJob.objects.filter(state="failed").count(),3)
+            self.assertEqual(GenerationJob.objects.filter(card__in=cards,state="done").count(),1)
+            self.assertEqual(GenerationJob.objects.filter(card__in=cards,state="failed").count(),3)
             cards[3].refresh_from_db();self.assertTrue(cards[3].ready)
             stalled=GenerationJob.objects.get(card=cards[2])
             self.assertEqual((stalled.state,stalled.error_category),( "failed","timeout"))
@@ -177,7 +178,7 @@ class ConcurrencyTests(TransactionTestCase):
                                                ("review-stall",True),("stall-a",False),("stall-b",False)])
             self.assertLessEqual(peak,2)
             self.assertLess(elapsed,12)
-            for job in GenerationJob.objects.all():
+            for job in GenerationJob.objects.filter(card__in=cards):
                 self.assertGreaterEqual(job.started_at,anchor)
                 self.assertEqual(job.deadline-job.started_at,timedelta(seconds=5))
             self.assertEqual(ScoredReview.objects.count(),0)
@@ -359,7 +360,8 @@ class ConcurrencyTests(TransactionTestCase):
             def log_message(inner,*args): pass
         server=ThreadingHTTPServer(("127.0.0.1",0),Handler); server.daemon_threads=True
         thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
-        Card.objects.filter(pk=self.card.pk).update(question="Stall fixture?")
+        # The judge task payload carries the structured explanation, so freeze it into the snapshot.
+        Card.objects.filter(pk=self.card.pk).update(explanation="Stall fixture", definition="Stall fixture")
         a=review.submit(self.presentation(),"speak",1,"missing")
         folder=tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         audio_dir=Path(folder.name)
@@ -373,7 +375,7 @@ class ConcurrencyTests(TransactionTestCase):
             "else:\n    Path("+repr(str(pidfile))+").write_text(str(os.getpid()))\n    time.sleep(300)\n")
         binary.chmod(0o700)
         deck=Deck.objects.create(owner=self.user,name="Healthy")
-        authoring.save_card(deck,"generic",GENERIC)
+        ready_card(deck)
         p=self.presentation(deck)
         created=[]
         def enqueue():
@@ -387,6 +389,7 @@ class ConcurrencyTests(TransactionTestCase):
         enqueuer=threading.Thread(target=enqueue)
         started=time.monotonic(); enqueuer.start()
         try:
+            SpeechClip.objects.all().delete()  # fixture pairs queued TTS; this scenario runs no speech endpoint
             with patch.dict(os.environ,{"AUDIO_ASSESS_ENDPOINT":f"http://127.0.0.1:{server.server_port}/judge","AUDIO_ASSESS_API_KEY":"test-only", "ALLOW_INSECURE_PROVIDER_HTTP":"1",
                            "AUDIO_ASSESS_API_MODE":"chat_completions",
                            "PATH":str(audio_dir)+os.pathsep+os.environ["PATH"] if conversion else os.environ["PATH"]}),override_settings(AUDIO_DIR=audio_dir):

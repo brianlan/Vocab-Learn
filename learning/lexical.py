@@ -33,7 +33,7 @@ def _pronunciation_text(pronunciations):
 
 
 def _footer(definition):
-    tokens = make_parser(question=False).parse(definition)
+    tokens = make_parser().parse(definition)
     block = next((token for token in reversed(tokens) if token.level == 0 and token.map), None)
     if block is None or block.type != "paragraph_open":
         return None

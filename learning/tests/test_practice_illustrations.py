@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from learning import authoring, review, work
 from learning.models import Attempt, Card, Deck, ExamplePair, ExampleIllustration
-from learning.tests.test_learning import GENERIC, PAIR, VOCAB
+from learning.tests.test_learning import PAIR, VOCAB
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -117,10 +117,8 @@ class PracticeIllustrationTests(TestCase):
         detail = self.client.get(reverse("card", args=[card.pk])).content.decode()
         self.assertInHTML(f'<img class="card-illustration" src="{url}" alt="Illustration of the current example scene">', detail)
 
-    def test_generic_cards_have_no_illustration_anywhere(self):
-        card = authoring.save_card(self.deck, "generic", GENERIC)
-        card.ready = True
-        card.save(update_fields=["ready"])
+    def test_cards_without_a_ready_illustration_have_no_controls_anywhere(self):
+        card = self.prepared_card()  # no illustration published for its pair
         p = self.present(card)
         page = self.client.get(reverse("presentation", args=[p.pk])).content.decode()
         self.assertNotIn("data-illustration", page)

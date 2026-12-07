@@ -27,9 +27,11 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
         self.client.force_login(self.user)
         self.source_deck = Deck.objects.create(owner=self.user, name="Source content")
         self.destination = Deck.objects.create(owner=self.user, name="Reading")
-        self.source = authoring.save_card(self.source_deck, "generic", {
-            "question": "  Café’s\n **well-known** phrase!  ", "answer": "private-reference-74",
-            "explanation": "An author-written explanation.",
+        self.source = authoring.save_card(self.source_deck, "vocabulary", {
+            "word": "A phrase worth keeping",
+            # The explanation is the rendered Markdown region the browser test selects.
+            "explanation": "  Café’s\n **well-known** phrase!  ",
+            "target_language": "English", "native_language": "Chinese",
         })
         self.network = patch("learning.providers.request", side_effect=AssertionError("No provider network calls"))
         self.request = self.network.start()
@@ -90,7 +92,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
             ("Café’s well-known phrase!", "English", "Spanish", False),
         ])
         self.assertTrue(all(card.explanation == "" and not card.ready for card in cards))
-        self.assertEqual(GenerationJob.objects.count(), 3)
+        self.assertEqual(GenerationJob.objects.filter(card__deck=self.destination).count(), 3)
         self.assertFalse(Attempt.objects.exists())
         self.assertFalse(ScoredReview.objects.exists())
         preferences = LearnerPreferences.objects.get(user=self.user)
@@ -100,7 +102,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
     async def creation_settings_flow(self):
         async with self.browser_page() as page:
             url = self.live_server_url + reverse("card", args=[self.source.pk])
-            source_region = "section.panel.prose > div[data-selection-region]"
+            source_region = "section.panel.prose div.prose.explanation[data-selection-region]"
             posts = []
             page.on("request", lambda request: posts.append(request.post_data_json)
                     if request.url.endswith(reverse("selection_create")) else None)

@@ -11,7 +11,7 @@ from django.utils import timezone
 from fsrs import Card as MemoryCard, Rating, Scheduler, State
 from .authoring import new_generation, definition_generated
 from .models import Card, Presentation, Attempt, ScoredReview, GenerationJob
-from .rendering import render, recall_budget, highlight
+from .rendering import recall_budget, highlight
 from . import lexical
 
 LABELS = {"A": "Needs a refresh", "B": "Needs practice", "C": "Partial recall", "D": "Correct recall", "E": "Quick recall"}
@@ -19,7 +19,9 @@ TERMINAL = {"assessed", "skipped", "closed_unassessed"}
 
 
 def available(user, deck=None):
-    cards = Card.objects.filter(deck__owner=user, archived=False, deck__archived=False, ready=True)
+    """Practice candidates are Vocabulary only; retired Generic rows stay excluded until the
+    schema-removal migration deletes them."""
+    cards = Card.objects.filter(deck__owner=user, archived=False, deck__archived=False, ready=True, kind="vocabulary")
     cards = cards.filter(deck=deck) if deck else cards
     return cards.annotate(_available_at=Greatest("due", Coalesce("deferred_until", "due")))
 
@@ -35,11 +37,6 @@ def queue(user, deck=None):
 
 def snapshot(card):
     base = {"kind": card.kind, "explanation": card.explanation, "source_version": card.source_version}
-    if card.kind == "generic":
-        q = render(card.question, card.answer, True)
-        return {**base, "question_html": q.html, "question_text": q.text, "reference": card.answer,
-                "units": q.blanks or 1, "reading_count": q.reading_count, "direction": "generic",
-                "language": "", "goal": "Recall the authored reference expressions/content"}
     pair = card.cue_pair
     recognition = card.cue_direction == "recognition"
     sentence, expression = ((pair.target_sentence, pair.target_highlight) if recognition else (pair.native_sentence, pair.native_highlight))
@@ -102,23 +99,25 @@ def next_question(user, deck=None):
     frozen = snapshot(card)
     return Presentation.objects.create(user=user, scope_deck=deck, card=card, source_version=card.source_version,
         progress_version=card.progress_version, snapshot=frozen,
-        budget=recall_budget(frozen["units"], frozen["reading_count"],
+        budget=recall_budget(frozen["reading_count"],
             frozen["native_highlight"] if frozen["direction"] == "recognition" else frozen["reference"]))
 
 
 def valid_presentation(p, anchor=None):
     card = Card.objects.select_related("deck").get(pk=p.card_id)
-    return (not p.invalidated and not card.archived and not card.deck.archived and card.ready and
+    # Retired Generic snapshots can never be resumed, submitted, retried or graded.
+    return (card.kind == "vocabulary" and not p.invalidated and not card.archived and not card.deck.archived and card.ready and
             card.deck.owner_id == p.user_id and card.source_version == p.source_version and
             card.progress_version == p.progress_version and card.due <= (anchor or timezone.now()) and
-            (card.kind != "vocabulary" or (card.cue_pair_id == p.snapshot.get("pair_id") and card.cue_direction == p.snapshot["direction"])))
+            (card.cue_pair_id == p.snapshot.get("pair_id") and card.cue_direction == p.snapshot["direction"]))
 
 
 def defer(p):
     if not p.invalidated:
-        # A stale tab must not postpone a newer review or a revised source.
+        # A stale tab must not postpone a newer review or a revised source. Retired cards are
+        # never rescheduled; their unfinished attempts simply close unassessed.
         Card.objects.filter(pk=p.card_id, source_version=p.source_version, progress_version=p.progress_version,
-            deck__owner_id=p.user_id, archived=False, deck__archived=False).update(
+            deck__owner_id=p.user_id, archived=False, deck__archived=False, kind="vocabulary").update(
                 deferred_until=timezone.now()+timedelta(minutes=30))
 
 
@@ -226,8 +225,14 @@ def grade_units(units, duration, budget):
 
 @transaction.atomic
 def expire_attempt(a):
-    a = Attempt.objects.get(pk=a.pk)
+    a = Attempt.objects.select_related("presentation__card").get(pk=a.pk)
     now = timezone.now()
+    if a.presentation.card.kind != "vocabulary" and a.state in ("submitted", "processing", "failed"):
+        # A retired question can never be checked, retried or graded: close any unfinished attempt
+        # unassessed at the shared lifecycle seam and leave its schedule and scored history untouched.
+        a.state, a.claim, a.retryable = "closed_unassessed", uuid.uuid4(), False
+        a.save(update_fields=["state", "claim", "retryable"])
+        return a
     if a.state in ("submitted", "processing") and a.deadline:
         # An execution whose deadline exceeds the current budget predates it (legacy or config-shrunk);
         # its Stop-anchored window is unrecoverable, so it expires now instead of granting the old claim

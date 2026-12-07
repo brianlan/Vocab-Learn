@@ -20,7 +20,7 @@ from django.utils import timezone
 from learning import authoring, providers, review, work
 from learning.models import Attempt, Card, Deck, ExamplePair, Presentation, SpeechClip
 from learning.providers import StageError
-from .test_learning import GENERIC, VOCAB, PAIR, audio_bytes
+from .test_learning import VOCAB, PAIR, audio_bytes, ready_card
 
 
 def minimax_response(sound=b"clip-bytes"):
@@ -556,7 +556,7 @@ class SpeechWorkerTests(TransactionTestCase):
         self.addCleanup(server.shutdown)
         _, _, card = self.prepared_card("stall-user")
         spoken_deck = Deck.objects.create(owner=card.deck.owner, name="Healthy")
-        authoring.save_card(spoken_deck, "generic", GENERIC)
+        ready_card(spoken_deck)
         env = patch.dict(os.environ, {"SPEECH_ENDPOINT": f"http://127.0.0.1:{server.server_port}/t2a_v2",
             "SPEECH_API_KEY": "test-only", "ALLOW_INSECURE_PROVIDER_HTTP": "1",
             "AUDIO_ASSESS_ENDPOINT": f"http://127.0.0.1:{server.server_port}/judge",

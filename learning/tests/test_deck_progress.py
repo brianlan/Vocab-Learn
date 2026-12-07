@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from learning import authoring, review, views, work
 from learning.models import Attempt, Card, Deck, Presentation, ScoredReview
-from .test_learning import GENERIC, PAIR, VOCAB
+from .test_learning import PAIR, VOCAB, ready_card as make_ready_card
 
 
 class DeckProgressTests(TestCase):
@@ -20,9 +20,9 @@ class DeckProgressTests(TestCase):
         self.other = get_user_model().objects.create_user("other", password="x")
         self.deck = Deck.objects.create(owner=self.user, name="Progress deck")
 
-    def generic(self, deck=None, tag=None, **overrides):
+    def ready_card(self, deck=None, tag=None, **overrides):
         tag = tag or f"card-{Card.objects.count() + 1}"
-        return authoring.save_card(deck or self.deck, "generic", {**GENERIC, "answer": f"Answer for {tag}.", **overrides})
+        return make_ready_card(deck or self.deck, word=tag, **overrides)
 
     def vocabulary(self, deck=None, **overrides):
         return authoring.save_card(deck or self.deck, "vocabulary", {**VOCAB, **overrides})
@@ -57,14 +57,14 @@ class DeckProgressTests(TestCase):
     def test_qualification_rules_and_deduplication(self):
         empty = Deck.objects.create(owner=self.user, name="Empty deck")
         self.assertEqual(self.progress([empty]), {empty.pk: {"total": 0, "qualified": 0, "percent": None}})
-        unseen = self.generic(tag="unseen")
-        a_card, b_card, c_card = (self.generic(tag=tag) for tag in ["a-only", "b-only", "c-only"])
+        unseen = self.ready_card(tag="unseen")
+        a_card, b_card, c_card = (self.ready_card(tag=tag) for tag in ["a-only", "b-only", "c-only"])
         self.review_of(a_card, "A"); self.review_of(b_card, "B"); self.review_of(c_card, "C")
-        d_card, e_card = self.generic(tag="d-card"), self.generic(tag="e-card")
+        d_card, e_card = self.ready_card(tag="d-card"), self.ready_card(tag="e-card")
         self.review_of(d_card, "D"); self.review_of(e_card, "E")
-        kept = self.generic(tag="kept-after-lows")
+        kept = self.ready_card(tag="kept-after-lows")
         self.review_of(kept, "E"); self.review_of(kept, "A"); self.review_of(kept, "B"); self.review_of(kept, "C")
-        repeated = self.generic(tag="repeated")
+        repeated = self.ready_card(tag="repeated")
         self.review_of(repeated, "D"); self.review_of(repeated, "D"); self.review_of(repeated, "E")
         vocab = self.ready(self.vocabulary())
         self.review_of(vocab, "D", direction="recognition")     # both directions of the same card...
@@ -77,16 +77,16 @@ class DeckProgressTests(TestCase):
         self.assertIsNotNone(unseen)
 
     def test_denominator_includes_all_active_cards(self):
-        seen = self.generic(tag="seen")
+        seen = self.ready_card(tag="seen")
         self.review_of(seen, "D")
         preparing = self.vocabulary(word="preparing")            # ready=False, still counted
         failed = self.vocabulary(word="failed-source")           # preparation failed, still counted
         job = failed.generation_jobs.get(mode="initial")
         job.state = "failed"; job.error = "no key"; job.save()
-        future = self.generic(tag="future"); future.due = timezone.now() + timedelta(days=30); future.save()
-        forgot = self.generic(tag="forgot"); forgot.collection = "Forgot"; forgot.save()
-        deferred = self.generic(tag="deferred"); deferred.deferred_until = timezone.now() + timedelta(hours=1); deferred.save()
-        archived = self.generic(tag="archived")
+        future = self.ready_card(tag="future"); future.due = timezone.now() + timedelta(days=30); future.save()
+        forgot = self.ready_card(tag="forgot"); forgot.collection = "Forgot"; forgot.save()
+        deferred = self.ready_card(tag="deferred"); deferred.deferred_until = timezone.now() + timedelta(hours=1); deferred.save()
+        archived = self.ready_card(tag="archived")
         self.review_of(archived, "D")
         authoring.archive_card(archived, True)
         result = self.progress(self.deck)
@@ -94,7 +94,7 @@ class DeckProgressTests(TestCase):
                          (6, 1, 16))
         # An archived deck's tile computes identically when that tab is selected.
         archived_deck = Deck.objects.create(owner=self.user, name="Archived deck")
-        inside = self.generic(archived_deck, tag="inside")
+        inside = self.ready_card(archived_deck, tag="inside")
         self.review_of(inside, "E")
         authoring.archive_deck(archived_deck, True)
         self.assertEqual(self.progress([self.deck, archived_deck])[archived_deck.pk],
@@ -106,7 +106,7 @@ class DeckProgressTests(TestCase):
         for tag, state, action in [("cancelled", None, "speak"), ("pending", "submitted", "speak"),
                                    ("processing", "processing", "speak"), ("failed-attempt", "failed", "speak"),
                                    ("skipped", "skipped", "skip"), ("exited", "closed_unassessed", "speak")]:
-            card = self.generic(tag=tag)
+            card = self.ready_card(tag=tag)
             p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=card,
                 source_version=card.source_version, progress_version=card.progress_version,
                 snapshot={"source_version": card.source_version}, budget=60)
@@ -117,12 +117,12 @@ class DeckProgressTests(TestCase):
         self.assertEqual(self.progress(self.deck)[self.deck.pk], {"total": 6, "qualified": 0, "percent": 0})
 
     def test_counts_come_from_one_snapshot_and_stay_coherent(self):
-        seen = self.generic(tag="coherent-seen")
+        seen = self.ready_card(tag="coherent-seen")
         self.review_of(seen, "D")
-        archived = self.generic(tag="coherent-archived")
+        archived = self.ready_card(tag="coherent-archived")
         self.review_of(archived, "D")
         authoring.archive_card(archived, True)
-        self.generic(tag="coherent-unseen")
+        self.ready_card(tag="coherent-unseen")
         with CaptureQueriesContext(connection) as ctx:
             row = self.progress(self.deck)[self.deck.pk]
         self.assertEqual(len(ctx), 1)                       # both counts are one grouped SELECT: no interleaving
@@ -134,20 +134,22 @@ class DeckProgressTests(TestCase):
         self.assertTrue(0 <= row["qualified"] <= row["total"])
 
     def test_current_source_lifecycle(self):
-        card = self.generic(tag="lifecycle")
+        card = self.ready_card(tag="lifecycle")
         self.review_of(card, "D")
-        authoring.save_card(self.deck, "generic", {**GENERIC, "answer": f"Answer for {card.answer}", "question": "What is seven times six?"}, card)
+        authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": "seven times six",
+                                                     "explanation": "A different intended sense."}, card)
         card.refresh_from_db()
         self.assertGreater(card.source_version, 1)
         self.assertEqual(self.progress(self.deck)[self.deck.pk]["qualified"], 0)  # old-source history does not qualify
         self.review_of(card, "E")                                                 # new source qualifies again
         self.assertEqual(self.progress(self.deck)[self.deck.pk]["qualified"], 1)
-        # A real presentation-only Markdown change preserves the source version and qualification.
+        # A presentation-only Markdown change preserves the source version and qualification.
         version_before = card.source_version
-        authoring.save_card(self.deck, "generic", {**GENERIC, "answer": card.answer,
-                                                   "question": "**What is seven times six?**"}, card)
+        wrapped = f"**{card.explanation}**"
+        authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": card.word,
+                                                     "explanation": wrapped}, card)
         card.refresh_from_db()
-        self.assertEqual(card.question, "**What is seven times six?**")
+        self.assertEqual(card.explanation, wrapped)
         self.assertEqual(card.source_version, version_before)
         self.assertEqual(self.progress(self.deck)[self.deck.pk]["qualified"], 1)
         # Example correction and deck metadata changes do not reset qualification.
@@ -186,7 +188,7 @@ class DeckProgressTests(TestCase):
         self.assertEqual(result[self.deck.pk]["qualified"], 2)
 
     def test_archive_restore_and_neutral_actions(self):
-        card = self.generic(tag="restorable")
+        card = self.ready_card(tag="restorable")
         self.review_of(card, "D")
         skip_p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=card,
             source_version=card.source_version, progress_version=card.progress_version,
@@ -202,8 +204,8 @@ class DeckProgressTests(TestCase):
 
     def test_ownership_and_deck_separation(self):
         other_deck = Deck.objects.create(owner=self.other, name="Other deck")
-        mine = self.generic(tag="mine")
-        theirs = self.generic(other_deck, tag="theirs")
+        mine = self.ready_card(tag="mine")
+        theirs = self.ready_card(other_deck, tag="theirs")
         self.review_of(mine, "D", user=self.other)         # another user's review never qualifies my deck
         self.review_of(theirs, "E", user=self.other)
         result = self.progress([self.deck, other_deck])
@@ -217,7 +219,7 @@ class DeckProgressTests(TestCase):
     def test_rounding_and_rendering(self):
         third, almost, full = (Deck.objects.create(owner=self.user, name=name) for name in ["Third", "Almost", "Full"])
         for deck, count, graded in [(third, 3, 1), (almost, 1000, 999), (full, 2, 2)]:
-            cards = [self.generic(deck, tag=f"{deck.pk}-{index}") for index in range(count)]
+            cards = [self.ready_card(deck, tag=f"{deck.pk}-{index}") for index in range(count)]
             for card in cards[:graded]:
                 self.review_of(card, "D")
         self.assertEqual(self.progress(third)[third.pk]["percent"], 33)
@@ -239,14 +241,14 @@ class DeckProgressTests(TestCase):
         archived_empty = Deck.objects.create(owner=self.user, name="Archived empty", archived=True)
         self.assertIn("No active cards", self.client.get(reverse("library") + "?archived=1").content.decode())
         long_name = Deck.objects.create(owner=self.user, name="A very long deck name " * 6)
-        self.generic(long_name, tag="longname-card")
+        self.ready_card(long_name, tag="longname-card")
         self.assertIn("A very long deck name", self.client.get(reverse("library")).content.decode())
 
     def test_bounded_queries_and_readonly_rendering(self):
         def fresh_decks(count, prefix):
             decks = [Deck.objects.create(owner=self.user, name=f"{prefix}-{index}") for index in range(count)]
             for deck in decks:
-                card = self.generic(deck, tag=f"{prefix}-{deck.pk}")
+                card = self.ready_card(deck, tag=f"{prefix}-{deck.pk}")
                 attempt = review.submit(review.next_question(self.user, deck), "speak", 2)
                 self.assertEqual(review.commit_grade(attempt.pk, attempt.claim, "D", [], "Read-only fixture.").state, "assessed")
                 Card.objects.filter(pk=card.pk).update(deferred_until=timezone.now() + timedelta(minutes=30))

@@ -256,21 +256,6 @@ class VocabularyFieldsTests(TestCase):
         held.refresh_from_db()
         self.assertEqual(held.snapshot, frozen)
 
-    def test_generic_details_and_review_back_do_not_gain_duplicate_explanation_headings(self):
-        card, _ = authoring.create_card(self.deck, "generic", {
-            "question": "What is two plus two?", "answer": "four", "explanation": "Two pairs make four."})
-        self.client.force_login(self.user)
-        detail = self.client.get(reverse("card", args=[card.pk]))
-        self.assertContains(detail, "<h2>Explanation</h2>", count=1, html=True)
-        held = review.next_question(self.user, self.deck)
-        review.submit(held, "skip")
-        back = self.client.get(reverse("status", args=[held.pk])).json()["back_html"]
-        for html in [detail.content.decode(), back]:
-            self.assertInHTML("<p>Two pairs make four.</p>", html)
-            self.assertNotIn("<h3>Explanation</h3>", html)
-            self.assertNotIn("Word details", html)
-            self.assertNotIn("data-pronounce=", html)
-
     def test_legacy_parser_keeps_definition_block_indentation(self):
         for definition in ["    meaning = 'take in'", "## Meaning\n\nTake in liquid.", "> Take in liquid."]:
             for prefix in ["", "/x/ (US; verb):\n\n"]:
@@ -280,15 +265,6 @@ class VocabularyFieldsTests(TestCase):
                         parts = lexical.parts(source)
                         self.assertEqual(parts["explanation"], definition.replace("\n", newline))
                         self.assertEqual(render(parts["explanation"]).html, render(definition).html)
-
-    def test_generic_sources_are_not_split(self):
-        generic = authoring.save_card(self.deck, "generic", {
-            "question": "A question?", "answer": "answer", "explanation": SOURCE["explanation"]})
-        before = self.snapshot()
-        self.assertEqual(self.export()["cards"], [])
-        self.apply()
-        self.assertEqual(self.snapshot(), before)
-        self.assertIsNone(generic.definition)
 
     def test_unchanged_edit_keeps_completed_structured_metadata(self):
         card, _ = authoring.create_card(self.deck, "vocabulary", SOURCE)

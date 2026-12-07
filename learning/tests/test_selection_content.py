@@ -96,14 +96,14 @@ class SelectionContentTests(TestCase):
                 self.assertEqual(p.snapshot, frozen)
                 self.assertEqual(attempt.duration, 2)
 
-    def test_generic_content_has_no_invented_language_and_bootstrap_is_safe_text(self):
+    def test_card_content_has_no_invented_language_and_bootstrap_is_safe_text(self):
         name = '</script><img src=x onerror="alert(1)">'
         deck = Deck.objects.create(owner=self.user, name=name)
-        card = authoring.save_card(deck, "generic", {"question": "A **readable** phrase?", "answer": "private answer",
-                                                    "explanation": "An authored explanation."})
+        card = authoring.save_card(deck, "vocabulary", {"word": "A **readable** phrase", "explanation": "An authored explanation.",
+                                                       "target_language": "English", "native_language": "Chinese"})
         response = self.client.get(reverse("card", args=[card.pk]))
         html = response.content.decode()
-        self.assertEqual(Regions(html).languages, ["", "", ""])
+        self.assertTrue(set(Regions(html).languages) <= {"English", ""}, Regions(html).languages)
         bootstrap = html.split('<script id="selection-add-config" type="application/json">', 1)[1].split("</script>", 1)[0]
         self.assertEqual(json.loads(bootstrap)["decks"], [{"id": deck.pk, "name": name}])
         self.assertNotIn("<img", bootstrap)

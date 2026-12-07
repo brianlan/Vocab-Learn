@@ -27,7 +27,7 @@ from django.utils import timezone
 from learning import authoring, illustrations, providers, review, work
 from learning.models import Attempt, Card, Deck, ExampleIllustration, SpeechClip
 from learning.providers import StageError
-from .test_learning import GENERIC, PAIR, VOCAB, audio_bytes
+from .test_learning import PAIR, VOCAB, audio_bytes, ready_card
 
 
 WEBP_CACHE = {}
@@ -784,7 +784,10 @@ class IllustrationWorkerTests(TransactionTestCase):
             _, _, card = self.prepared_card()
             card.active_pair.speech_clips.all().delete()  # keep this test about capacity only
             spoken_deck = Deck.objects.create(owner=card.deck.owner, name="Healthy")
-            authoring.save_card(spoken_deck, "generic", GENERIC)
+            ready_card(spoken_deck)
+            # The fixture pair queued its own speech and illustration work; this scenario isolates capacity.
+            SpeechClip.objects.filter(pair__card__deck=spoken_deck).delete()
+            ExampleIllustration.objects.filter(pair__card__deck=spoken_deck).delete()
             (folder/"render").mkdir()
             watcher.start()
             try:
@@ -866,7 +869,7 @@ class IllustrationWorkerTests(TransactionTestCase):
             _, _, card = self.prepared_card()
             card.active_pair.speech_clips.all().delete()  # speech arrives late through the watcher
             spoken_deck = Deck.objects.create(owner=card.deck.owner, name="Held")
-            authoring.save_card(spoken_deck, "generic", GENERIC)
+            ready_card(spoken_deck)
             p = review.next_question(card.deck.owner, spoken_deck)
             held = review.submit(p, "speak", 1, "missing")
             (audio/held.audio_name).write_bytes(audio_bytes()); held.save()

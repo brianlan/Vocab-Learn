@@ -128,8 +128,8 @@ class SelectionAddTests(TestCase):
     def test_bootstrap_is_minimal_owner_scoped_sorted_and_safe_for_json_script(self):
         dangerous = '</script><img src=x onerror="bad()"> & deck'
         extra = Deck.objects.create(owner=self.owner, name=dangerous, description="private description")
-        authoring.create_card(self.deck, "generic", {"question": "Visible", "answer": "HIDDEN REFERENCE",
-                                                    "explanation": "HIDDEN EXPLANATION"})
+        authoring.create_card(self.deck, "vocabulary", {"word": "Visible expression", "explanation": "",
+                                                        "target_language": "English", "native_language": "Chinese"})
         key, token = api_keys.issue(self.owner)
         data = self.bootstrap()
         self.assertEqual(data, {"selection_add": {
@@ -141,7 +141,7 @@ class SelectionAddTests(TestCase):
         html = Template('{{ selection_add|json_script:"selection-add-config" }}').render(Context(data))
         self.assertNotIn(dangerous, html)
         self.assertIn(r"\u003C/script\u003E", html)
-        for secret in [token, key.digest, "HIDDEN REFERENCE", "HIDDEN EXPLANATION", "private description", self.foreign.name]:
+        for secret in [token, key.digest, "HIDDEN EXPLANATION", "private description", self.foreign.name]:
             self.assertNotIn(secret, html)
         self.assertFalse(LearnerPreferences.objects.exists())
 
