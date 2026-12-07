@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from learning import authoring, review_activity
 from learning.models import Attempt, Deck, Presentation, ScoredReview
-from .test_learning import GENERIC
+from .test_learning import ready_card
 
 TODAY = datetime(2026, 11, 29).date()
 FIRST = TODAY - timedelta(days=364)
@@ -25,7 +25,7 @@ class ReviewActivityTests(TestCase):
         self.user = get_user_model().objects.create_user("learner", password="x")
         self.other = get_user_model().objects.create_user("other", password="x")
         self.deck = Deck.objects.create(owner=self.user, name="Heatmap deck")
-        self.card = authoring.save_card(self.deck, "generic", GENERIC)
+        self.card = ready_card(self.deck)
 
     def review(self, when, user=None, card=None, grade="C"):
         user = user or self.user
@@ -190,8 +190,8 @@ class ProgressHeatmapTests(TestCase):
         self.user = get_user_model().objects.create_user("learner", password="x")
         self.deck_a = Deck.objects.create(owner=self.user, name="Deck A")
         self.deck_b = Deck.objects.create(owner=self.user, name="Deck B")
-        self.card_a = authoring.save_card(self.deck_a, "generic", GENERIC)
-        self.card_b = authoring.save_card(self.deck_b, "generic", GENERIC)
+        self.card_a = ready_card(self.deck_a)
+        self.card_b = ready_card(self.deck_b)
         self.today = timezone.localdate()
         self.client.force_login(self.user)
 

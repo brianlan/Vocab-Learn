@@ -18,7 +18,6 @@ def snapshot(kind, direction, question, reference, explanation="", word="", unit
 
 
 def run(audio_dir, task="all"):
-    generic=snapshot("generic","generic","I had to [1] the meeting because I was [2].","call off; feeling unwell",units=2)
     recognition=snapshot("vocabulary","recognition","A misunderstanding stopped their conversation.","misunderstanding",
         "A problem caused by people understanding each other incorrectly.","misunderstanding",language="Chinese")
     postpone=snapshot("vocabulary","recognition","We postponed the meeting from Monday to Friday.","postpone",
@@ -26,10 +25,7 @@ def run(audio_dir, task="all"):
     bank=snapshot("vocabulary","production","我们坐在河岸上。","bank","Land beside a river, not a financial institution.","bank",language="English")
     lest={**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。",
           "explanation":"For fear that something might happen."}
-    cases=[("GENERIC-MULTI",generic,"call off, feeling unwell",["complete","complete"]),
-           ("GENERIC-TARGET-LIVE",generic,"cancel, feeling unwell",["partial","complete"]),
-           ("GENERIC-SENTENCE",generic,"I had to call off the meeting because I was feeling unwell.",["complete","complete"]),
-           ("RECOGNITION-CHINESE",recognition,"彼此理解错了",["complete"]),
+    cases=[           ("RECOGNITION-CHINESE",recognition,"彼此理解错了",["complete"]),
            ("RECOGNITION-SPANISH",{**recognition,"language":"Spanish"},"entenderse mal",["complete"]),
            ("RECOGNITION-SPANISH-CHINESE",{**recognition,"word":"malentendido","question_text":"Un malentendido interrumpió la conversación."},"误会",["complete"]),
            ("PARTIAL-MEANING",postpone,"改时间",["partial"]),
@@ -138,7 +134,7 @@ def run(audio_dir, task="all"):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live",action="store_true",help="Acknowledge that these calls use configured provider credentials and incur charges.")
-    parser.add_argument("--audio-dir",type=Path,help="Directory of case-named recordings, e.g. GENERIC-MULTI.wav for spoken answers.")
+    parser.add_argument("--audio-dir",type=Path,help="Directory of case-named recordings, e.g. RECOGNITION-CHINESE.wav for spoken answers.")
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--task",choices=["all", "audio", "generator"],default="all")
     options=parser.parse_args()

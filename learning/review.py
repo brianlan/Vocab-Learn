@@ -11,7 +11,7 @@ from django.utils import timezone
 from fsrs import Card as MemoryCard, Rating, Scheduler, State
 from .authoring import new_generation, definition_generated
 from .models import Card, Presentation, Attempt, ScoredReview, GenerationJob
-from .rendering import render, recall_budget, highlight
+from .rendering import recall_budget, highlight
 from . import lexical
 
 LABELS = {"A": "Needs a refresh", "B": "Needs practice", "C": "Partial recall", "D": "Correct recall", "E": "Quick recall"}
@@ -25,8 +25,9 @@ def available(user, deck=None):
 
 
 def queue(user, deck=None):
-    """Prioritize eligible reviews and randomly select among unseen Ready cards."""
-    return available(user, deck).filter(_available_at__lte=timezone.now()).annotate(tier=Case(
+    """Prioritize eligible reviews and randomly select among unseen Ready cards.
+    Legacy Generic rows stay excluded until the schema-removal migration deletes them."""
+    return available(user, deck).exclude(kind="generic").filter(_available_at__lte=timezone.now()).annotate(tier=Case(
             When(collection="Forgot", then=Value(0)), When(review_count__gt=0, then=Value(1)),
             default=Value(2), output_field=IntegerField())).order_by(
                 "tier", Case(When(tier__lt=2, then="due")),
@@ -35,11 +36,6 @@ def queue(user, deck=None):
 
 def snapshot(card):
     base = {"kind": card.kind, "explanation": card.explanation, "source_version": card.source_version}
-    if card.kind == "generic":
-        q = render(card.question, card.answer, True)
-        return {**base, "question_html": q.html, "question_text": q.text, "reference": card.answer,
-                "units": q.blanks or 1, "reading_count": q.reading_count, "direction": "generic",
-                "language": "", "goal": "Recall the authored reference expressions/content"}
     pair = card.cue_pair
     recognition = card.cue_direction == "recognition"
     sentence, expression = ((pair.target_sentence, pair.target_highlight) if recognition else (pair.native_sentence, pair.native_highlight))

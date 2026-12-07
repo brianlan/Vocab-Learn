@@ -454,19 +454,17 @@ def validate_assessment(data, expected):
 
 
 def assessment_task(snapshot):
-    if snapshot["kind"] == "vocabulary":
-        # Legacy snapshots retain their original gloss; generated translations are not grading authority.
-        fields = ("kind", "direction", "word", "explanation", "question_text",
-                  "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
-                  "target_language", "native_language", "language", "highlight_start")
-        return {key: snapshot[key] for key in fields if key in snapshot}
-    return snapshot
+    # Legacy snapshots retain their original gloss; generated translations are not grading authority.
+    fields = ("kind", "direction", "word", "explanation", "question_text",
+              "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
+              "target_language", "native_language", "language", "highlight_start")
+    return {key: snapshot[key] for key in fields if key in snapshot}
 
 
 def audio_assessment(snapshot, audio_path, p=None):
     """One audio-capable request returns validated answer units and profile provenance."""
     p = p or profile("AUDIO_ASSESS")
-    expected = list(range(1, snapshot["units"] + 1))
+    expected = [1]
     # Encoding and any transport read consume the remaining execution budget; the provider call
     # receives only what is left, and an exhausted window fails before any request is dispatched.
     started = time.monotonic()

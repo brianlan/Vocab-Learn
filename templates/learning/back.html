@@ -1,5 +1,5 @@
 <div class="row spread"><span class="eyebrow">THE OTHER SIDE</span><span class="pill">{% if attempt.state == 'submitted' or attempt.state == 'processing' %}Checking…{% elif attempt.state == 'skipped' %}Skipped{% elif attempt.state == 'closed_unassessed' or attempt.state == 'failed' %}Not assessed{% else %}Your recall this time{% endif %}</span></div>
-<h2 class="answer" data-selection-region data-selection-language="{% if back.kind == 'vocabulary' %}{{ back.target_language }}{% endif %}">{% if back.kind == 'vocabulary' %}{{ back.word }}{% else %}{{ back.reference }}{% endif %}</h2>
+<h2 class="answer" data-selection-region data-selection-language="{{ back.target_language }}">{{ back.word }}</h2>
 {% if back.definition_generated %}<p><span class="pill">AI-generated definition</span></p>{% endif %}
 {% include 'learning/teaching.html' with teaching=back kind=back.kind teaching_word=back.word teaching_language=back.target_language definition_generated=back.definition_generated %}
 {% if back.kind == 'vocabulary' %}<details class="paired-examples"><summary>Paired examples</summary>

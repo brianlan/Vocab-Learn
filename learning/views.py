@@ -162,7 +162,7 @@ def deck_view(request, deck_id):
     cards = deck.cards.filter(archived=archived).select_related("active_pair").order_by("-created_at")
     if request.GET.get("q"):
         term = request.GET["q"]
-        cards = cards.filter(Q(question__icontains=term)|Q(word__icontains=term)|Q(explanation__icontains=term))
+        cards = cards.filter(Q(word__icontains=term)|Q(explanation__icontains=term))
     return page(request, "learning/deck.html", {"deck": deck, "page": Paginator(cards, 30).get_page(request.GET.get("page")),
         "archived": archived, "nav": "decks", **counts(request.user, deck)})
 
@@ -198,27 +198,28 @@ def restore_preparation(cards):
 def card_edit(request, deck_id, card_id=None):
     deck = get_object_or_404(Deck, pk=deck_id, owner=request.user)
     card = get_object_or_404(Card, pk=card_id, deck=deck) if card_id else None
-    kind = card.kind if card else request.GET.get("kind", "generic")
-    if kind not in authoring.SCHEMAS:
-        return JsonResponse({"error": "Unknown card type."}, status=400)
-    initial = {k: getattr(card, k) for k in authoring.SCHEMAS[kind]} if card else {}
-    form = CardForm(request.POST or None, initial=initial, kind=kind, source_identity=card.identity if card else None)
+    if card is None:
+        preferences = LearnerPreferences.objects.filter(user=request.user).first()
+        initial = {"target_language": preferences.target_language, "native_language": preferences.native_language} if preferences else {}
+    else:
+        initial = {k: getattr(card, k) for k in authoring.SCHEMAS["vocabulary"]}
+    form = CardForm(request.POST or None, initial=initial, source_identity=card.identity if card else None)
     if request.method == "POST" and form.is_valid():
         try:
             if deck.archived or (card and card.archived):
                 raise ValidationError("Restore the deck/card before editing its source.")
-            if card is None and kind == "vocabulary":
-                saved, created = authoring.create_card(deck, kind, form.cleaned_data)
+            if card is None:
+                saved, created = authoring.create_card(deck, "vocabulary", form.cleaned_data)
             else:
-                saved, created = authoring.save_card(deck, kind, form.cleaned_data, card,
+                saved, created = authoring.save_card(deck, "vocabulary", form.cleaned_data, card,
                     expected_identity=form.cleaned_data.get("source_identity")), True
             messages.success(request, "This card already exists in this deck. Its content and progress were kept." if not created else
                              "Card saved." if saved.ready else "Source saved. Vocabulary details and examples are preparing; you can leave this page.")
             return redirect("card", saved.pk)
         except ValidationError as e:
             form.add_error(None, e)
-    return page(request, "learning/form.html", {"form": form, "title": ("Edit " if card else "New ")+kind+" card",
-        "editing": bool(card), "kind": kind, "deck": deck, "nav": "decks"})
+    return page(request, "learning/form.html", {"form": form, "title": ("Edit " if card else "New ")+"vocabulary card",
+        "editing": bool(card), "card_form": True, "deck": deck, "nav": "decks"})
 
 
 @login_required
@@ -234,11 +235,10 @@ def card_view(request, card_id):
     # Keep relevant superseded information as a fallback when no request matches the current pair.
     superseded = None if manual else card.generation_jobs.filter(
         mode="manual", source_version=card.source_version, state="cancelled").order_by("-requested_at").first()
-    teaching = lexical.details(card) if card.kind == "vocabulary" else {"explanation": card.explanation}
+    teaching = lexical.details(card)
     return page(request, "learning/card.html", {"card": card, "job": job, "manual": manual, "superseded": superseded, "nav": "decks",
         "card_illustration": illustration_url(card.active_pair_id) if card.active_pair_id else None,
         "definition_generated": card.kind == "vocabulary" and authoring.definition_generated(card),
-        "question_html": render(card.question, card.answer, True).html,
         "teaching": teaching, "explanation_html": render(teaching["explanation"]).html})
 
 
@@ -279,7 +279,7 @@ def csv_import(request, deck_id):
             upload = form.cleaned_data["file"]
             if upload.size > 5*1024*1024:
                 raise ValidationError("CSV imports are limited to 5 MB.")
-            created, skipped = authoring.import_csv(deck, form.cleaned_data["kind"], upload.read())
+            created, skipped = authoring.import_csv(deck, "vocabulary", upload.read())
             messages.success(request, f"{created} sources created; {skipped} duplicates skipped. Vocabulary details and examples prepare separately.")
             return redirect("deck", deck.pk)
         except ValidationError as e:
@@ -427,9 +427,9 @@ def presentation_view(request, presentation_id):
         messages.info(request, "This question is no longer eligible. Your progress is preserved.")
         return redirect(practice_url(p.scope_deck_id))
     # Only front-safe fields reach the template or client before a committed action.
-    front = {key: p.snapshot[key] for key in ["question_html", "direction", "language", "units", "kind"]}
-    cue_key = "target_language" if front["direction"] == "recognition" else "native_language"
-    front["cue_language"] = p.snapshot.get(cue_key, "") if front["kind"] == "vocabulary" else ""
+    cue_key = "target_language" if p.snapshot["direction"] == "recognition" else "native_language"
+    front = {"question_html": p.snapshot["question_html"], "direction": p.snapshot["direction"],
+             "language": p.snapshot["language"], "cue_language": p.snapshot.get(cue_key, "")}
     data = payload(request, attempt, fresh_page=True) if attempt else None
     first_display = Presentation.objects.filter(pk=p.pk, clock_claimed=False).update(clock_claimed=True) == 1 if not attempt else False
     if attempt:

@@ -28,8 +28,6 @@ def run(options):
     def write_results():
         result={"status":"passed","checks":checks,"errors":errors,
             "browser":browser_agent+"; synthetic microphone; physical-device and native-permission checks remain manual"}
-        if options.generic_only:
-            result.update(scope="generic-only",assessment="scored" if scored_first else "deadline-failure")
         (output/"browser-results.json").write_text(json.dumps(result,indent=2)+"\n")
     with ExitStack() as cleanup:
         tls=None; loopback_scheme="http"; fixture_pin=None
@@ -64,20 +62,26 @@ def run(options):
         page.locator("#id_description").fill("Isolated acceptance fixtures; archived after the browser check.")
         page.get_by_role("button",name="Create deck").click()
         deck_url=page.url
-        fixtures=[("What is two plus two?","four","Two pairs make **four**. <u>A little arithmetic.</u>"),
-                  ("I had to **{{blank}}** the meeting because I was <u>{{blank}}</u>.","call off; feeling unwell","Recall both target expressions."),
-                  ("Why did you postpone the meeting?","To give everyone more time to prepare.","Move an event to a later time.")]
-        def add_generic(fixture):
-            question,answer,explanation=fixture
-            page.goto(deck_url+"new/"); page.locator("#id_question").fill(question)
-            page.locator("#id_answer").fill(answer); page.locator("#id_explanation").fill(explanation)
+        def add_card(word,explanation="Reschedule specifically to a later time, without cancelling."):
+            page.goto(deck_url+"new/"); page.locator("#id_word").fill(word)
+            page.locator("#id_explanation").fill(explanation)
+            page.locator("#id_target_language").select_option("English"); page.locator("#id_native_language").select_option("Chinese")
             page.get_by_role("button",name="Save",exact=False).click(); page.wait_for_url(re.compile(r"/cards/\d+/$"))
-        add_generic(fixtures[0])
+            deadline=time.monotonic()+90
+            while page.get_by_role("heading",name="Current example pair").count()==0 and time.monotonic()<deadline:
+                page.wait_for_timeout(900); page.reload()
+            assert page.get_by_role("heading",name="Current example pair").count()==1,word
+        add_card("postpone")
         page.goto(deck_url); page.get_by_role("button",name="Study this deck").click()
-        page.wait_for_selector("#review-card"); assert page.locator(".prompt").inner_text()=="What is two plus two?"
-        assert "four" not in page.content().lower()
+        page.wait_for_selector("#review-card")
+        prompt=page.locator(".prompt").inner_text(); assert prompt.strip() and "<focus>" not in prompt
+        if page.locator(".instructions").inner_text().startswith("Give a short"):
+            assert page.locator(".prompt strong").count()==1  # recognition highlights the visible expression
+        else:
+            assert "postpone" not in page.locator("#front").inner_text()
+        assert page.locator("#back").is_hidden()
         page.screenshot(path=str(output/"review-front.png"),full_page=True)
-        checked("Manual entry, deck-scoped practice, front has no hidden reference")
+        checked("Manual entry, deck-scoped practice, front shows only the visible cue")
         # --- Synthetic recovery probes: controlled transport through a gate queue. Every transition is
         # released by this test, so the controller's automatic watchdog and poller cadence cannot race it.
         # No server attempt is involved; all evidence is labelled synthetic. ---
@@ -239,7 +243,7 @@ def run(options):
             stopped=time.monotonic(); page.get_by_role("button",name="Stop & check").click()
         submission_deadline=submission.value.json().get("deadline")
         page.wait_for_selector("#back:not([hidden])",timeout=15000)
-        assert page.locator(".answer").inner_text()=="four"
+        assert page.locator(".answer").inner_text()=="postpone"
         display=page.evaluate("""() => ({checking: document.querySelector('.recall-result h3').textContent.includes('Checking'),
             disabledNext: [...document.querySelectorAll('#back button')].some(b => b.textContent.includes('Next card') && b.disabled)})""")
         assert not display["checking"] or display["disabledNext"]
@@ -247,7 +251,7 @@ def run(options):
         checked("MediaRecorder upload revealed the reference while pending" if display["checking"] else "MediaRecorder upload returned a terminal result")
         # A fast success may already be terminal. The no-worker path remains pending long enough
         # to reload a real server response and hold its controller until the original deadline.
-        released=None; pending_recovery_checked=False
+        released=None
         verdict_heading=page.locator(".recall-result h3")
         if verdict_heading.count() and "Checking" in verdict_heading.inner_text():
             navigation_url=page.url; pending_html=None
@@ -305,7 +309,6 @@ def run(options):
                             page.wait_for_timeout(100)
                         assert arrived.qsize()>before_controller,"No status request was stalled after the real pending reload"
                         assert page.locator("#reconnect-controls").is_visible()
-                        pending_recovery_checked=True
                         checked(f"Real pending reload started before the deadline; recovery appeared {recovery_delay:.1f}s after it with status still stalled")
                         # A fresh real server reload after expiry expires pending work instead of
                         # returning the synthetic stale-pending page used by earlier diagnostics.
@@ -393,8 +396,6 @@ def run(options):
             checked("Assessment response shows D/E recall, feedback and persisted Next review")
         else:
             assert verdict=="Not assessed",verdict
-            if options.generic_only:
-                assert pending_recovery_checked,"Generic timeout must exercise recovery after a real pending reload"
             # Only a deadline failure counts as the timeout branch; provider errors must fail loudly here.
             error_text=page.locator(".recall-result .quiet").first.inner_text()
             assert "expired" in error_text,error_text
@@ -410,20 +411,14 @@ def run(options):
             page.wait_for_selector("#next-card",timeout=15000)
             assert page.locator(".recall-result h3").inner_text()=="Not assessed"
         review_url=page.url
-        add_generic(fixtures[1]); page.goto(review_url)
+        add_card("call off"); page.goto(review_url)
         page.locator("#next-card").click(); page.wait_for_selector("#review-card")
-        if not scored_first:
-            # The exited card is deferred for 30 minutes; the newly added multi-blank card is next.
-            prompt=page.locator(".prompt").inner_text()
-            assert "[1]" in prompt and "[2]" in prompt,prompt  # Visible blanks only; the reference stays hidden.
-        page.wait_for_selector(".cloze-blank")
-        assert page.locator(".cloze-blank").count()==2
-        assert page.locator(".prompt strong .cloze-blank").count()==1
-        assert page.locator(".prompt u .cloze-blank").count()==1
+        # The previous card is scored/deferred, so the newly added card is next; its cue is one sentence.
+        assert page.locator(".prompt [data-selection-region]").count()==1
         page.get_by_role("button",name=re.compile("Skip")).click()
         page.wait_for_selector("#next-card"); assert page.locator(".recall-result h3").inner_text()=="Skipped"
         review_url=page.url
-        add_generic(fixtures[2]); page.goto(review_url)
+        add_card("reschedule"); page.goto(review_url)
         page.locator("#next-card").click(); page.wait_for_selector("#front:not([hidden])")
         page.get_by_role("button",name=re.compile("Speak")).click()
         page.locator("#recording-indicator").filter(has_text=re.compile("^Recording")).wait_for()
@@ -442,7 +437,7 @@ def run(options):
         page.reload(); assert page.locator("#speak").is_disabled()
         page.get_by_role("button",name="Restart question").click(); page.wait_for_selector("#review-card")
         assert page.locator("#review-card").get_attribute("data-presentation")!=pending_id
-        checked("Formatted multi-blanks, neutral Skip, Cancel/refresh clock retention, explicit lost-clock restart")
+        checked("Second Vocabulary card, neutral Skip, Cancel/refresh clock retention, explicit lost-clock restart")
         page.evaluate("""() => {window.pending=[]; window.stopped=0; navigator.mediaDevices.getUserMedia=()=>new Promise((resolve,reject)=>window.pending.push({resolve,reject}));} """)
         page.get_by_role("button",name=re.compile("Speak")).click()
         assert page.get_by_role("button",name="Cancel",exact=True).is_visible()
@@ -493,20 +488,13 @@ def run(options):
         assert page.locator(".activity-heading").inner_text()==heat_heading
         checked("Heatmap opens on today at phone width, taps earlier days and ignores deck/window filters")
         page.goto(deck_url);page.get_by_role("button",name="Archive deck",exact=True).click()
-        if options.generic_only:
-            page.goto(deck_url)
-            assert page.get_by_role("button",name="Restore deck",exact=True).count()==1
-            assert not errors,errors
-            checked("Private Generic deck archived with no browser runtime errors")
-            browser.close(); write_results()
-            return
         page.goto(target+"/decks/")
         page.locator("#id_name").fill("Vocabulary direction QA "+str(int(time.time())))
         page.get_by_role("button",name="Create deck").click();deck_url=page.url
         page.get_by_role("button",name="Study this deck").click()
         assert page.locator("h1").inner_text()=="Nothing to practice right now."
         empty_url=page.url
-        page.goto(deck_url+"new/?kind=vocabulary")
+        page.goto(deck_url+"new/")
         page.locator("#id_word").fill("compute")
         page.locator("#id_explanation").fill("Calculate a result using numbers, often with a computer.")
         page.locator("#id_target_language").select_option("English"); page.locator("#id_native_language").select_option("Chinese")
@@ -556,7 +544,6 @@ if __name__=="__main__":
     parser.add_argument("--url")
     parser.add_argument("--chromium")
     parser.add_argument("--output",type=Path,default=Path("docs/implementation/previews"))
-    parser.add_argument("--generic-only",action="store_true",help="Stop after Generic metrics and deck archive.")
     options=parser.parse_args()
     if not options.audio.is_file(): parser.error("The synthetic audio fixture does not exist.")
     run(options)

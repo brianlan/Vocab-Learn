@@ -1,4 +1,4 @@
-"""One parsed representation for safe display, answer units and learning identity."""
+"""One parsed representation for safe display and learning identity."""
 import hashlib
 import json
 import math
@@ -7,38 +7,19 @@ from html import escape
 from urllib.parse import urlsplit
 from markdown_it import MarkdownIt
 
-MARKER = "{{blank}}"
 PRESENTATION = {"strong_open", "strong_close", "em_open", "em_close",
                 "underline_open", "underline_close"}
-
-
-def cloze_rule(state, silent):
-    if not state.src.startswith(MARKER, state.pos):
-        return False
-    if not silent:
-        state.push("cloze_blank", "span", 0)
-    state.pos += len(MARKER)
-    return True
 
 
 def escaped_html(renderer, tokens, index, options, env):
     return escape(tokens[index].content, quote=False)
 
 
-def render_blank(renderer, tokens, index, options, env):
-    number = tokens[index].meta["number"]
-    return (f'<span class="cloze-blank" data-blank="{number}" '
-            f'aria-label="Blank {number}">[{number}]</span>')
-
-
-def make_parser(question=True):
-    # Tokenize HTML to keep markers inside attributes atomic, but never emit it.
+def make_parser():
+    # Tokenize HTML to keep it atomic, but never emit it.
     md = MarkdownIt("commonmark", {"html": True})
-    if question:
-        md.inline.ruler.before("text", "cloze", cloze_rule)
     md.add_render_rule("html_inline", escaped_html)
     md.add_render_rule("html_block", escaped_html)
-    md.add_render_rule("cloze_blank", render_blank)
     md.add_render_rule("image", lambda self, ts, i, opts, env: escape(ts[i].content))
     validate = md.validateLink
     def allowed_link(url):
@@ -54,13 +35,9 @@ def make_parser(question=True):
 
 def parse(md, source):
     tokens = md.parse(source)
-    number = 0
     for block in tokens:
         stack = []
         for token in block.children or []:
-            if token.type == "cloze_blank":
-                number += 1
-                token.meta["number"] = number
             if token.type == "html_inline" and token.content == "<u>":
                 stack.append(["u", token, True])
             elif token.type == "html_inline" and token.content == "</u>":
@@ -82,7 +59,7 @@ def parse(md, source):
                     stack.pop()
                 if stack:
                     stack.pop()
-    return tokens, number
+    return tokens
 
 
 def inline_key(children):
@@ -92,9 +69,8 @@ def inline_key(children):
             continue
         if token.type == "text" and not token.content:
             continue
-        key = ("blank", token.meta["number"]) if token.type == "cloze_blank" else (
-            token.type, token.tag, token.nesting, token.content,
-            tuple(sorted(token.attrs.items())))
+        key = (token.type, token.tag, token.nesting, token.content,
+               tuple(sorted(token.attrs.items())))
         if token.type == "text" and result and result[-1][0] == "text":
             previous = result.pop()
             key = (*previous[:3], previous[3] + token.content, previous[4])
@@ -106,55 +82,21 @@ def fingerprint(tokens, answer):
     semantic = [inline_key(t.children or []) if t.type == "inline" else
                 (t.type, t.tag, t.nesting, t.content, t.info,
                  tuple(sorted(t.attrs.items()))) for t in tokens]
+    # The "cloze-v1" tag preserves existing card identity hashes.
     payload = json.dumps(["cloze-v1", semantic, answer], ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
-
-
-def visible_text(tokens):
-    pieces = []
-    for block in tokens:
-        if block.type == "inline":
-            for token in block.children or []:
-                if token.type == "cloze_blank":
-                    pieces.append(f'[{token.meta["number"]}]')
-                elif token.type in {"text", "code_inline", "html_inline", "image"}:
-                    pieces.append(token.content)
-                elif token.type in {"softbreak", "hardbreak"}:
-                    pieces.append("\n")
-            pieces.append("\n")
-        elif block.type in {"fence", "code_block", "html_block"}:
-            pieces.append(block.content + "\n")
-    return "".join(pieces).rstrip("\n")
-
-
-def view(source, answer="reference", question=True):
-    md = make_parser(question)
-    tokens, count = parse(md, source)
-    return (md.renderer.render(tokens, md.options, {}), count,
-            visible_text(tokens), fingerprint(tokens, answer))
 
 
 @dataclass(frozen=True)
 class Rendered:
     html: str
-    text: str
-    blanks: int
-    reading_count: int
     identity: str
 
 
-def render(source, answer="", question=False):
-    md = make_parser(question)
-    tokens, count = parse(md, source)
-    text = visible_text(tokens)
-    reading = []
-    for block in tokens:
-        if block.type == "inline":
-            reading.extend(t.content for t in block.children or [] if t.type in {"text", "code_inline", "html_inline", "image"})
-        elif block.type in {"fence", "code_block", "html_block"}:
-            reading.append(block.content)
-    return Rendered(md.renderer.render(tokens, md.options, {}), text, count,
-                    sum(not c.isspace() for c in "".join(reading)), fingerprint(tokens, answer))
+def render(source):
+    md = make_parser()
+    tokens = parse(md, source)
+    return Rendered(md.renderer.render(tokens, md.options, {}), fingerprint(tokens, ""))
 
 
 def recall_budget(units, question_count, reference):

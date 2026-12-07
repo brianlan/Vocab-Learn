@@ -172,7 +172,7 @@ class ProviderTests(ProviderBase):
 
     def test_audio_prompts_match_the_live_evaluated_bundle(self):
         # Freeze the evaluated wording independently of task routing and wire-format tests.
-        expected = {'vocabulary_production': '180e39c1a99258035104102ef3cd76aadfb60fd3b16bf0dcb3c0ea3b184e51d2', 'vocabulary_recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e', 'generic': 'b42bd98d4566e17f6534ddb1158c09132f9147dccb0852fe40bd7660daf4891d'}
+        expected = {'vocabulary_production': '180e39c1a99258035104102ef3cd76aadfb60fd3b16bf0dcb3c0ea3b184e51d2', 'vocabulary_recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e'}
         self.assertEqual({k:hashlib.sha256(v.encode()).hexdigest() for k,v in PROMPTS.items()},expected)
         self.assertEqual(p.PROMPT_VERSIONS["AUDIO_ASSESS"], "spoken-audio-v6-candidate-1")
 
@@ -193,11 +193,10 @@ class ProviderTests(ProviderBase):
         snapshots = [
             {"kind":"vocabulary","direction":"production","word":"mortal","units":1},
             {"kind":"vocabulary","direction":"recognition","word":"shrink","units":1},
-            {"kind":"generic","direction":"generic","question_text":"[1], [2]","reference":"call off; sick","units":2},
         ]
-        for snapshot,key in zip(snapshots,["vocabulary_production","vocabulary_recognition","generic"]):
+        for snapshot,key in zip(snapshots,["vocabulary_production","vocabulary_recognition"]):
             with self.subTest(key=key):
-                units=[{"id":i,"outcome":"complete","reason":"Matches."} for i in range(1,snapshot["units"]+1)]
+                units=[{"id":1,"outcome":"complete","reason":"Matches."}]
                 response={"choices":[{"finish_reason":"stop","message":{
                     "reasoning":"private reasoning: incorrect", "reasoning_content":"private reasoning: incorrect",
                     "content":json.dumps({"units":units})}}]}
@@ -206,13 +205,13 @@ class ProviderTests(ProviderBase):
                 request.assert_called_once()
                 body=request.call_args.kwargs["json"]
                 self.assertEqual(body["messages"][0]["content"],PROMPTS[key])
-                self.assertEqual(json.loads(body["messages"][1]["content"][0]["text"])["expected_unit_ids"],list(range(1,snapshot["units"]+1)))
+                self.assertEqual(json.loads(body["messages"][1]["content"][0]["text"])["expected_unit_ids"],[1])
                 self.assertEqual(actual,units)
                 self.assertNotIn("private reasoning",str((actual,metadata)))
                 self.assertNotIn("placeholder-only",str(metadata))
 
     def test_stepaudio_unassessable_and_malformed_answers_fail_once_without_grading_reasoning(self):
-        snapshot={"kind":"generic","reference":"call off","units":1}
+        snapshot={"kind":"vocabulary","direction":"recognition","word":"call off","units":1}
         for content in [json.dumps({"unassessable":True}), "", json.dumps({"units":[{"id":2,"outcome":"complete","reason":"Matches."}]})]:
             response={"choices":[{"finish_reason":"stop","message":{
                 "content":content,"reasoning_content":json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]}
@@ -226,7 +225,7 @@ class ProviderTests(ProviderBase):
             seen.append(json.loads(request.content))
             return httpx.Response(200,json={"choices":[{"finish_reason":"stop","message":{"content":
                 json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]})
-        snapshots = {"kind":"generic","reference":"four","units":1,"question_text":"What is two plus two?","direction":"generic","language":""}
+        snapshots = {"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -283,7 +282,7 @@ class ProviderTests(ProviderBase):
                 {"type":"reasoning","summary":[{"type":"summary_text","text":"Private reasoning text"}]},
                 {"type":"message","role":"assistant","status":"completed",
                  "content":[{"type":"output_text","text":json.dumps(answer)}]}]})
-        snapshots={"kind":"generic","reference":"four","units":1,"question_text":"What is two plus two?","direction":"generic","language":""}
+        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -381,7 +380,7 @@ class ProviderTests(ProviderBase):
         def message(text,extra=None):
             content=[{"type":"output_text","text":text}]+(extra or [])
             return {"type":"message","role":"assistant","status":"completed","content":content}
-        snapshots={"kind":"generic","reference":"four","units":1,"question_text":"What is two plus two?","direction":"generic","language":""}
+        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -417,7 +416,7 @@ class ProviderTests(ProviderBase):
             seen.append(json.loads(request.content))
             return httpx.Response(200,json={"choices":[{"finish_reason":"stop","message":{"content":
                 json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]})
-        snapshots={"kind":"generic","reference":"four","units":1,"question_text":"What is two plus two?","direction":"generic","language":""}
+        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -467,7 +466,7 @@ class ProviderTests(ProviderBase):
         def handler(request):
             requests.append(request)
             return httpx.Response(200,json={"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]})
-        snapshots={"kind":"generic","reference":"four","units":1,"question_text":"What is two plus two?","direction":"generic","language":""}
+        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         def slow_transcode(path,budget):
             time.sleep(0.6)  # the encoding alone exceeds the whole remaining budget
             return b"encoded-audio"
@@ -543,10 +542,11 @@ class ProviderTests(ProviderBase):
             with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
                 p.audio_assessment({**legacy,"highlight_start":11},recording,self.profile("AUDIO_ASSESS","qwen"))
             self.assertEqual(chat.call_args.args[2]["highlight_start"],11)
-            generic={"kind":"generic","reference":"call off","units":1}
-            with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
-                p.audio_assessment(generic,recording,self.profile("AUDIO_ASSESS","qwen"))
-            self.assertEqual(chat.call_args.args[2]["reference"],"call off")
+            # The retired Generic fallback never returns an unfiltered snapshot: internal
+            # grading fields cannot leak into the provider payload for any snapshot shape.
+            legacy_snapshot={"kind":"generic","direction":"generic","reference":"call off","units":1,
+                             "question_html":"<p>[1]</p>","source_version":7}
+            self.assertEqual(p.assessment_task(legacy_snapshot),{"kind":"generic","direction":"generic"})
 
     def test_invalid_pair_shape_highlights_and_answer_leak(self):
         valid={"target_sentence":"A <focus>bank</focus> is nearby.","native_sentence":"<focus>银行</focus>就在附近。"}
