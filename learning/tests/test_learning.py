@@ -185,7 +185,7 @@ class LearningTests(TestCase):
         self.assertEqual(render('A note.').identity, render('A **note**.').identity)
         self.assertEqual(render('A <u>note</u>.').identity, render('A note.').identity)
         self.assertNotEqual(render('`same`').identity, render('same').identity)
-        self.assertEqual(recall_budget(1, 17, 'four'), 12)
+        self.assertEqual(recall_budget(17, 'four'), 12)
 
     def test_first_preparation_failure_keeps_source_out_of_queue(self):
         """PREP-INITIAL / GEN-UNSTARTED."""
@@ -539,7 +539,7 @@ class LearningTests(TestCase):
         p=self.present(card)
         self.assertEqual(p.snapshot["reference"],card.word)
         self.assertNotIn("gloss",p.snapshot)
-        self.assertEqual(p.budget,recall_budget(1,p.snapshot["reading_count"],PAIR["native_highlight"]))
+        self.assertEqual(p.budget,recall_budget(p.snapshot["reading_count"],PAIR["native_highlight"]))
         # Display old frozen reviews consistently without rewriting their historical input.
         p.snapshot.update(reference="A legacy generated native definition",gloss="A legacy generated native definition",
                           explanation=f"/ˌmɪsʌndərˈstændɪŋ/: {card.explanation}")

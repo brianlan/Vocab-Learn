@@ -99,8 +99,8 @@ def render(source):
     return Rendered(md.renderer.render(tokens, md.options, {}), fingerprint(tokens))
 
 
-def recall_budget(units, question_count, reference):
-    return max(12, math.ceil(5 * units + question_count / 20 + sum(not c.isspace() for c in reference) / 5))
+def recall_budget(question_count, reference):
+    return max(12, math.ceil(5 + question_count / 20 + sum(not c.isspace() for c in reference) / 5))
 
 
 def highlight(sentence, expression, start):

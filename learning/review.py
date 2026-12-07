@@ -99,7 +99,7 @@ def next_question(user, deck=None):
     frozen = snapshot(card)
     return Presentation.objects.create(user=user, scope_deck=deck, card=card, source_version=card.source_version,
         progress_version=card.progress_version, snapshot=frozen,
-        budget=recall_budget(frozen["units"], frozen["reading_count"],
+        budget=recall_budget(frozen["reading_count"],
             frozen["native_highlight"] if frozen["direction"] == "recognition" else frozen["reference"]))
 
 
@@ -227,6 +227,12 @@ def grade_units(units, duration, budget):
 def expire_attempt(a):
     a = Attempt.objects.select_related("presentation__card").get(pk=a.pk)
     now = timezone.now()
+    if a.presentation.card.kind != "vocabulary" and a.state in ("submitted", "processing", "failed"):
+        # A retired question can never be checked, retried or graded: close any unfinished attempt
+        # unassessed at the shared lifecycle seam and leave its schedule and scored history untouched.
+        a.state, a.claim, a.retryable = "closed_unassessed", uuid.uuid4(), False
+        a.save(update_fields=["state", "claim", "retryable"])
+        return a
     if a.state in ("submitted", "processing") and a.deadline:
         # An execution whose deadline exceeds the current budget predates it (legacy or config-shrunk);
         # its Stop-anchored window is unrecoverable, so it expires now instead of granting the old claim
@@ -235,12 +241,6 @@ def expire_attempt(a):
             a.deadline = now
             a.save(update_fields=["deadline"])
     if a.state in ("submitted", "processing") and a.deadline <= now:
-        if a.presentation.card.kind != "vocabulary":
-            # A retired question can never be retried or graded; close it unassessed and leave its
-            # schedule and scored history untouched instead of offering a timeout retry.
-            a.state, a.claim, a.retryable = "closed_unassessed", uuid.uuid4(), False
-            a.save(update_fields=["state", "claim", "retryable"])
-            return a
         a.state, a.claim, a.error_stage, a.error = "failed", uuid.uuid4(), "timeout", "Processing expired. Retry this fixed input or continue unassessed."
         a.error_category, a.retryable = "timeout", True
         a.save(update_fields=["state", "claim", "error_stage", "error", "error_category", "retryable"])

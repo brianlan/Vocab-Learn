@@ -485,11 +485,18 @@ class RetiredGenericUpgradeTests(DjangoTestCase):
             snapshot={"kind": "generic", "direction": "generic", "reference": card.answer, "units": 1,
                       "explanation": "An older style note.", "question_html": "<p>Legacy question?</p>",
                       "reading_count": 15}, budget=12)
-        if state == "submitted":
+        if state in ("submitted", "processing"):
             now = timezone.now()
-            Attempt.objects.create(presentation=presentation, action="speak", state="submitted", submitted_at=now,
+            Attempt.objects.create(presentation=presentation, action="speak", state=state, submitted_at=now,
                 duration=3.0, audio_name="legacy.audio", audio_expires_at=now+timedelta(hours=1),
                 deadline=now-timedelta(seconds=1) if expired else now+timedelta(seconds=15))
+        elif state == "failed":
+            # The shape the pre-upgrade expiry wrote: failed, retryable, rotated claim, past deadline.
+            now = timezone.now()
+            Attempt.objects.create(presentation=presentation, action="speak", state="failed", submitted_at=now,
+                duration=3.0, audio_name="legacy.audio", audio_expires_at=now+timedelta(hours=1),
+                deadline=now-timedelta(seconds=1), claim=uuid.uuid4(), retryable=True, error_stage="timeout",
+                error_category="timeout", error="Processing expired. Retry this fixed input or continue unassessed.")
         return presentation
 
     def test_retired_generic_questions_never_reenter_practice(self):
@@ -552,6 +559,29 @@ class RetiredGenericUpgradeTests(DjangoTestCase):
         self.assertIn("Retired from practice", data["back_html"])
         presentation.attempt.refresh_from_db()
         self.assertEqual(presentation.attempt.state, "closed_unassessed")
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.due, legacy.review_count, legacy.fsrs), before)
+        self.assertIsNone(legacy.deferred_until)
+        self.assertEqual(ScoredReview.objects.count(), 0)
+
+    def test_pre_upgrade_failed_retired_submission_closes_without_retry(self):
+        """A submission the old code already marked failed closes unassessed on direct reload;
+        an unexpired processing row stops reporting 'Checking' the same way."""
+        legacy = self.legacy_generic()
+        before = (legacy.due, legacy.review_count, legacy.fsrs)
+        failed_presentation = self.retired_presentation(legacy, state="failed")
+        original_claim = failed_presentation.attempt.claim
+        checking = self.retired_presentation(self.legacy_generic(word="checking"), state="processing")
+        data = self.client.get(reverse("status", args=[failed_presentation.pk])).json()
+        self.assertEqual(data["state"], "closed_unassessed")
+        self.assertNotIn("Retry same input", data["back_html"])
+        self.assertIn("Retired from practice", data["back_html"])
+        failed_presentation.attempt.refresh_from_db()
+        self.assertEqual(failed_presentation.attempt.state, "closed_unassessed")
+        self.assertFalse(failed_presentation.attempt.retryable)
+        self.assertNotEqual(failed_presentation.attempt.claim, original_claim)
+        self.assertEqual(self.client.get(reverse("status", args=[checking.pk])).json()["state"],
+            "closed_unassessed")
         legacy.refresh_from_db()
         self.assertEqual((legacy.due, legacy.review_count, legacy.fsrs), before)
         self.assertIsNone(legacy.deferred_until)
