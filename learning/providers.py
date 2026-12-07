@@ -455,7 +455,7 @@ def validate_assessment(data, expected):
 
 def audio_assessment(snapshot, audio_path, p=None):
     """One audio-capable request returns validated answer units and profile provenance.
-    The snapshot arrives already projected to the grading allowlist (review.assessment_payload)."""
+    The snapshot arrives already projected to the grading allowlist (audio_prompts.assessment_payload)."""
     p = p or profile("AUDIO_ASSESS")
     expected = [1]
     # Encoding and any transport read consume the remaining execution budget; the provider call

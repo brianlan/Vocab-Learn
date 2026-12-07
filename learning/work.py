@@ -15,7 +15,8 @@ from django.db.models.functions import Now
 from django.utils import timezone
 from . import providers, lexical
 from .models import Attempt, Card, ExampleIllustration, ExamplePair, GenerationJob, SpeechClip
-from .review import TERMINAL, commit_grade, grade_units, valid_presentation, defer, adopt_corrected_cue, assessment_payload
+from .audio_prompts import assessment_payload
+from .review import TERMINAL, commit_grade, grade_units, valid_presentation, defer, adopt_corrected_cue
 
 
 def remaining(deadline):

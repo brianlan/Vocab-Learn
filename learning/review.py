@@ -79,14 +79,6 @@ def back_context(p):
         "native_sentence", "definition_generated", "pronunciations", "synonyms") if key in s}
 
 
-def assessment_payload(snapshot):
-    # Legacy snapshots retain their original gloss; generated translations are not grading authority.
-    fields = ("direction", "word", "explanation", "question_text",
-              "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
-              "target_language", "native_language", "language", "highlight_start")
-    return {key: snapshot[key] for key in fields if key in snapshot}
-
-
 def frozen_pair_id(p):
     """The example pair frozen into the question; clip and illustration lookups key off it."""
     return p.snapshot.get("pair_id")

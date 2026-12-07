@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from learning.providers import audio_assessment, generate, StageError
-from learning.review import assessment_payload
+from learning.audio_prompts import assessment_payload
 
 
 def snapshot(kind, direction, question, reference, explanation="", word="", units=1, language=""):

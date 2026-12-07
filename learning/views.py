@@ -325,14 +325,16 @@ def legacy_practice(request, legacy_id=None):
     return redirect("dashboard")
 
 
-def practice_audio(request, p, attempt):
+def practice_audio(p, attempt):
     """Playable clip URLs for the current reveal state; empty means no controls.
     Eligibility (front-only before a committed action) is the review module's rule; the view
     only joins it with the shared on-disk clip lookup and builds the URLs."""
+    allowed = review.visible_sides(p, attempt)
+    if not allowed:
+        return {}
     ready = work.available_speech(review.frozen_pair_id(p))
     return {side: {"side": side, "url": reverse("clip_audio", args=[p.pk, side])}
-            for side in ("target", "native")
-            if side in ready and side in review.visible_sides(p, attempt)}
+            for side in ("target", "native") if side in ready and side in allowed}
 
 
 @login_required
@@ -407,7 +409,7 @@ def payload(request, a, *, fresh_page=False):
     return {"state": a.state, "transcript": a.transcript, "grade": a.grade, "next_due": a.next_due.isoformat() if a.next_due else None,
         "deadline": a.deadline.isoformat() if a.deadline and a.state in ("submitted", "processing") else None,
         "metrics": counts(request.user, p.scope_deck), "collection": card.collection,
-        "back_html": render_back(request, a, {} if history else practice_audio(request, p, a),
+        "back_html": render_back(request, a, {} if history else practice_audio(p, a),
                                  None if history else practice_illustration(p))}
 
 
@@ -425,7 +427,7 @@ def presentation_view(request, presentation_id):
     if attempt:
         front_audio = None
     else:
-        audio = practice_audio(request, p, None) if review.valid_presentation(p) else {}
+        audio = practice_audio(p, None) if review.valid_presentation(p) else {}
         front_audio = next(iter(audio.values()), None)
     front_illustration = practice_illustration(p) if not attempt else None
     autoplay = LearnerPreferences.objects.filter(user=request.user).values_list("autoplay_enabled", flat=True).first()

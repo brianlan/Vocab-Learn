@@ -11,6 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 import httpx
 from learning import providers as p, review
+from learning.audio_prompts import assessment_payload
 from learning.audio_prompts import PROMPTS
 
 
@@ -201,7 +202,7 @@ class ProviderTests(ProviderBase):
                     "reasoning":"private reasoning: incorrect", "reasoning_content":"private reasoning: incorrect",
                     "content":json.dumps({"units":units})}}]}
                 with patch.object(p,"transcode_mp3",return_value=b"mp3"), patch.object(p,"request",return_value=response) as request:
-                    actual,metadata=p.audio_assessment(review.assessment_payload(snapshot),Path("unused.wav"),self.profile(protocol="stepfun"))
+                    actual,metadata=p.audio_assessment(assessment_payload(snapshot),Path("unused.wav"),self.profile(protocol="stepfun"))
                 request.assert_called_once()
                 body=request.call_args.kwargs["json"]
                 self.assertEqual(body["messages"][0]["content"],PROMPTS[key])
@@ -216,7 +217,7 @@ class ProviderTests(ProviderBase):
             response={"choices":[{"finish_reason":"stop","message":{
                 "content":content,"reasoning_content":json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]}
             with patch.object(p,"transcode_mp3",return_value=b"mp3"), patch.object(p,"request",return_value=response) as request:
-                with self.assertRaises(p.StageError): p.audio_assessment(review.assessment_payload(snapshot),Path("unused.wav"),self.profile(protocol="stepfun"))
+                with self.assertRaises(p.StageError): p.audio_assessment(assessment_payload(snapshot),Path("unused.wav"),self.profile(protocol="stepfun"))
             request.assert_called_once()
 
     def test_audio_request_dialects_send_evaluated_provider_settings(self):
@@ -237,7 +238,7 @@ class ProviderTests(ProviderBase):
                 with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":provider,"AUDIO_ASSESS_API_KEY":"k",
                         "AUDIO_ASSESS_API_MODE":"chat_completions"},clear=True):
                     with self.transport(handler):
-                        units,metadata=p.audio_assessment(review.assessment_payload(snapshots),path)
+                        units,metadata=p.audio_assessment(assessment_payload(snapshots),path)
                 self.assertEqual(len(seen),1)
                 self.assertEqual(units[0]["outcome"],"complete")
                 self.assertEqual(metadata["prompt_version"],p.PROMPT_VERSIONS["AUDIO_ASSESS"])
@@ -294,7 +295,7 @@ class ProviderTests(ProviderBase):
                 with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":provider,"AUDIO_ASSESS_API_KEY":"secret-key",
                         "AUDIO_ASSESS_API_MODE":"responses"},clear=True):
                     with self.transport(handler):
-                        units,metadata=p.audio_assessment(review.assessment_payload(snapshots),path)
+                        units,metadata=p.audio_assessment(assessment_payload(snapshots),path)
                 # The same validated contract is satisfied through one Responses request per execution.
                 self.assertEqual(units[0]["outcome"],"complete")
                 self.assertEqual(metadata["api_mode"],"responses")
@@ -400,7 +401,7 @@ class ProviderTests(ProviderBase):
                 with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":"qwen","AUDIO_ASSESS_API_KEY":"k",
                         "AUDIO_ASSESS_API_MODE":"responses"},clear=True):
                     with self.transport(handler):
-                        with self.assertRaises(p.StageError) as error: p.audio_assessment(review.assessment_payload(snapshots),path)
+                        with self.assertRaises(p.StageError) as error: p.audio_assessment(assessment_payload(snapshots),path)
                 self.assertEqual(len(seen),1)  # the Responses request was dispatched before validation
                 self.assertEqual(error.exception.stage,"AUDIO_ASSESS")
                 if name=="missing-units":
@@ -426,7 +427,7 @@ class ProviderTests(ProviderBase):
             with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":"qwen","AUDIO_ASSESS_API_KEY":"k",
                     "AUDIO_ASSESS_API_MODE":"chat_completions"},clear=True):
                 with self.transport(handler):
-                    p.audio_assessment(review.assessment_payload(snapshots),path)
+                    p.audio_assessment(assessment_payload(snapshots),path)
             sent=seen[0]["messages"][1]["content"][1]["input_audio"]["data"].removeprefix("data:audio/mpeg;base64,")
             self.assertNotEqual(base64.b64decode(sent),b"truncated-leftover-bytes")
             with tempfile.NamedTemporaryFile(suffix=".mp3") as check:
@@ -478,7 +479,7 @@ class ProviderTests(ProviderBase):
                 with patch("learning.providers.transcode_mp3",side_effect=slow_transcode):
                     with self.transport(handler):
                         with self.assertRaises(p.StageError) as error:
-                            p.audio_assessment(review.assessment_payload(snapshots),path,profile)
+                            p.audio_assessment(assessment_payload(snapshots),path,profile)
             self.assertEqual(error.exception.category,"timeout")
             self.assertEqual(requests,[])  # zero model requests for the exhausted execution
 
@@ -530,7 +531,7 @@ class ProviderTests(ProviderBase):
         with tempfile.TemporaryDirectory() as folder:
             recording=Path(folder)/"answer.wav"; recording.write_bytes(b"RIFF")
             with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
-                units,metadata=p.audio_assessment(review.assessment_payload(legacy),recording,self.profile("AUDIO_ASSESS","qwen"))
+                units,metadata=p.audio_assessment(assessment_payload(legacy),recording,self.profile("AUDIO_ASSESS","qwen"))
             payload=chat.call_args.args[2]
             self.assertEqual(units[0]["outcome"],"complete")
             self.assertEqual(payload["explanation"],legacy["explanation"])
@@ -540,12 +541,12 @@ class ProviderTests(ProviderBase):
                 self.assertNotIn(hidden,payload)
             self.assertEqual(metadata["prompt_version"],p.PROMPT_VERSIONS["AUDIO_ASSESS"])
             with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
-                p.audio_assessment(review.assessment_payload({**legacy, "highlight_start": 11}),recording,self.profile("AUDIO_ASSESS","qwen"))
+                p.audio_assessment(assessment_payload({**legacy, "highlight_start": 11}),recording,self.profile("AUDIO_ASSESS","qwen"))
             self.assertEqual(chat.call_args.args[2]["highlight_start"],11)
             # Internal grading fields cannot leak into the provider payload for any snapshot shape.
             legacy_snapshot={"direction":"generic","reference":"call off","units":1,
                              "question_html":"<p>[1]</p>","source_version":7}
-            self.assertEqual(review.assessment_payload(legacy_snapshot),{"direction":"generic"})
+            self.assertEqual(assessment_payload(legacy_snapshot),{"direction":"generic"})
 
     def test_invalid_pair_shape_highlights_and_answer_leak(self):
         valid={"target_sentence":"A <focus>bank</focus> is nearby.","native_sentence":"<focus>银行</focus>就在附近。"}

@@ -1,5 +1,8 @@
 import contextlib
 import io
+import os
+import subprocess
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -10,6 +13,14 @@ from scripts import probe_providers
 
 
 class AudioProbeTests(TestCase):
+    def test_probe_help_starts_without_django_settings(self):
+        """The documented standalone CLI must parse arguments in a clean environment: importing
+        the probe may not load the ORM, so no DJANGO_SETTINGS_MODULE is inherited here."""
+        env = {key: value for key, value in os.environ.items() if key != "DJANGO_SETTINGS_MODULE"}
+        script = Path(probe_providers.__file__).resolve()
+        completed = subprocess.run([sys.executable, str(script), "--help"], env=env, capture_output=True, timeout=60)
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode())
+        self.assertIn("--task", completed.stdout.decode())
     def test_incomplete_word_false_positive_is_reported_without_a_transcript(self):
         with tempfile.TemporaryDirectory() as folder:
             audio = Path(folder) / "PRODUCTION-INCOMPLETE-NEUROTICISM.wav"
