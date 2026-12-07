@@ -569,6 +569,10 @@ class PracticeAudioBrowserTests(unittest.TestCase):
         self.page.add_init_script(self.pronunciation_init("""{
             getVoices: () => [{lang: 'en-US', name: 'device', localService: true}],
             paused: true, resume: () => window.resumed++,
+            cancel: () => { window.cancels++;
+                const stale = window.lastUtterance;
+                if (stale?.onerror) setTimeout(() =>
+                    stale.onerror({type: 'error', error: 'interrupted'}), 300); },
             speak: utterance => { window.speechSynthesis.speaking = true;
                 window.lastUtterance = utterance;
                 window.spoken.push({lang: utterance.lang, voice: utterance.voice.name})} }"""))
@@ -583,7 +587,11 @@ class PracticeAudioBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate("window.resumed"), 2)
         self.assertEqual([entry["voice"] for entry in self.page.evaluate("window.spoken")],
                          ["device", "device"])
+        # The stale callback lands only after the retry started, so losing the attempt-token
+        # guard would surface onerror:interrupted here instead of staying silent.
+        self.page.wait_for_timeout(400)
         self.assertEqual(self.status_text(), "")  # the deliberate cancel shows no spurious message
+        self.assertIsNone(self.status_attribute())
 
     def test_late_start_after_the_timeout_clears_the_diagnostic(self):
         self.page.add_init_script(self.pronunciation_init("""{
