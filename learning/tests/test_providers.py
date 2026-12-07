@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 import httpx
-from learning import providers as p, review
+from learning import providers as p
 from learning.audio_prompts import assessment_payload
 from learning.audio_prompts import PROMPTS
 
