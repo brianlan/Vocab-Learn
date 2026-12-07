@@ -80,7 +80,7 @@
     const language = wanted.split("-")[0];
     const tag = item => item.lang.replace("_", "-").toLowerCase();
     const exact = item => tag(item) === wanted;
-    const matching = voices.filter(item => exact(item) || tag(item).split("-")[0] === language);
+    const matching = voices.filter(item => tag(item).split("-")[0] === language);
     // Prefer an offline device voice, then the exact locale within that tier.
     const rank = item =>
       (item.localService === true ? 2 : item.localService !== false ? 1 : 0) * 2 + (exact(item) ? 1 : 0);
