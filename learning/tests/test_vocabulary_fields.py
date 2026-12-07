@@ -31,8 +31,8 @@ class VocabularyFieldsTests(TestCase):
 
     def legacy(self, **overrides):
         data = {**SOURCE, **overrides}
-        card = Card.objects.create(deck=self.deck, kind="vocabulary", **data,
-                                   identity=authoring.identity("vocabulary", data))
+        card = Card.objects.create(deck=self.deck, ready=True, **data,
+                                   identity=authoring.identity(data))
         pair = ExamplePair.objects.create(card=card, source_version=1,
                                           **providers.validate_pair(PAIR, "absorb", "Chinese"))
         card.active_pair = pair
@@ -78,8 +78,8 @@ class VocabularyFieldsTests(TestCase):
         self.assertEqual(after, before)
         card.refresh_from_db()
         self.assertEqual((card.collection, card.review_count), ("Forgot", 1))
-        self.assertEqual(authoring.create_card(self.deck, "vocabulary", SOURCE), (card, False))
-        self.assertEqual(authoring.create_card(self.deck, "vocabulary", {**SOURCE, "explanation": ""}), (card, False))
+        self.assertEqual(authoring.create_card(self.deck, SOURCE), (card, False))
+        self.assertEqual(authoring.create_card(self.deck, {**SOURCE, "explanation": ""}), (card, False))
 
     def test_unknown_synonyms_and_explicit_no_synonyms_remain_distinct(self):
         unknown = self.legacy(explanation="/x/: Take in liquid.")
@@ -267,12 +267,12 @@ class VocabularyFieldsTests(TestCase):
                         self.assertEqual(render(parts["explanation"]).html, render(definition).html)
 
     def test_unchanged_edit_keeps_completed_structured_metadata(self):
-        card, _ = authoring.create_card(self.deck, "vocabulary", SOURCE)
+        card, _ = authoring.create_card(self.deck, SOURCE)
         Card.objects.filter(pk=card.pk).update(definition="## Meaning\n\nTake in liquid.\n", synonyms=["soak up."])
         card.refresh_from_db()
         before = self.snapshot()
         posted = {**SOURCE, "explanation": SOURCE["explanation"].replace("\n", "\r\n")}
-        authoring.save_card(self.deck, "vocabulary", posted, card)
+        authoring.save_card(self.deck, posted, card)
         self.assertEqual(self.snapshot(), before)
 
     def test_definition_formatting_keeps_typed_metadata_and_scored_history(self):
@@ -286,7 +286,7 @@ class VocabularyFieldsTests(TestCase):
             with self.subTest(word=word), patch.dict(os.environ, {"MINIMAX_API_KEY": "test-only", "GENERATOR_API_KEY": "test-only"}), patch(
                     "learning.providers.request", side_effect=AssertionError("No provider requests")):
                 deck = Deck.objects.create(owner=self.user, name=word)
-                card, _ = authoring.create_card(deck, "vocabulary", {**SOURCE, "word": word, "explanation": ""})
+                card, _ = authoring.create_card(deck, {**SOURCE, "word": word, "explanation": ""})
                 _, job_id, claim, _ = work.claim_work()
                 generated = {"explanation": definition, "pronunciations": [
                     {"ipa": "/test/", "variety": "US", "label": "expression (informal)"}], "synonyms": synonyms}
@@ -307,7 +307,7 @@ class VocabularyFieldsTests(TestCase):
                 url = reverse("card_edit", args=[deck.pk, card.pk])
                 response = browser.get(url)
                 form = response.context["form"]
-                payload = {name: form[name].value() for name in authoring.SCHEMAS["vocabulary"]}
+                payload = {name: form[name].value() for name in authoring.SOURCE_FIELDS}
                 payload["source_identity"] = form["source_identity"].value()
                 payload["csrfmiddlewaretoken"] = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', response.content.decode())[1]
                 payload["explanation"] = payload["explanation"].replace("Used", "**Used**", 1).replace("\n", "\r\n")
@@ -332,7 +332,7 @@ class VocabularyFieldsTests(TestCase):
                 card = self.legacy(word=f"variant {index}", explanation=lexical.combine("", generated))
                 Card.objects.filter(pk=card.pk).update(**lexical.columns(generated)); card.refresh_from_db()
                 source = {**SOURCE, "word": card.word, "explanation": card.explanation.replace(old, new)}
-                authoring.save_card(self.deck, "vocabulary", source, card)
+                authoring.save_card(self.deck, source, card)
                 card.refresh_from_db()
                 self.assertEqual(lexical.details(card), {**generated, **changed})
                 self.assertEqual(card.source_version, 2)
@@ -363,7 +363,7 @@ class VocabularyFieldsTests(TestCase):
             "explanation": "A definition.", "pronunciations": [], "synonyms": ["first", "second"]})
 
     def test_authoring_rendering_and_judge_keep_the_whole_code_example(self):
-        card, _ = authoring.create_card(self.deck, "vocabulary", {
+        card, _ = authoring.create_card(self.deck, {
             **SOURCE, "word": "thesaurus", "explanation": CODE_DEFINITION})
         self.assertEqual(card.definition, CODE_DEFINITION)
         self.assertIsNone(card.synonyms)

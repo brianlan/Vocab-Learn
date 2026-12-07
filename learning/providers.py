@@ -455,7 +455,7 @@ def validate_assessment(data, expected):
 
 def assessment_task(snapshot):
     # Legacy snapshots retain their original gloss; generated translations are not grading authority.
-    fields = ("kind", "direction", "word", "explanation", "question_text",
+    fields = ("direction", "word", "explanation", "question_text",
               "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
               "target_language", "native_language", "language", "highlight_start")
     return {key: snapshot[key] for key in fields if key in snapshot}

@@ -10,14 +10,12 @@ from .models import Deck, Card, GenerationJob, Presentation, Attempt
 from .rendering import render
 from . import lexical
 
-SCHEMAS = {"vocabulary": ("word", "explanation", "native_language", "target_language")}
+SOURCE_FIELDS = ("word", "explanation", "native_language", "target_language")
 LANGUAGE_PAIRS = {("English", "Chinese"), ("English", "Spanish"), ("Spanish", "Chinese")}
 
 
-def validate_source(kind, fields):
-    if kind not in SCHEMAS:
-        raise ValidationError("Only Vocabulary cards are supported.")
-    data = {k: fields.get(k, "") for k in SCHEMAS[kind]}
+def validate_source(fields):
+    data = {k: fields.get(k, "") for k in SOURCE_FIELDS}
     if data["explanation"] is None:
         data["explanation"] = ""
     if any(not isinstance(v, str) or (not v.strip() and key != "explanation")
@@ -33,10 +31,10 @@ def validate_source(kind, fields):
     return data
 
 
-def identity(kind, data):
+def identity(data):
     # The "vocabulary" tag inside the digest keeps existing card identities stable.
     key = [data["word"], render(data["explanation"]).identity, data["target_language"], data["native_language"]]
-    return hashlib.sha256(json.dumps([kind, key], ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(["vocabulary", key], ensure_ascii=False).encode()).hexdigest()
 
 
 def new_generation(card, mode="initial"):
@@ -51,7 +49,7 @@ def new_generation(card, mode="initial"):
 def request_example_regeneration(card, *, expected_source_version, expected_pair_id):
     """Queue one durable learner-requested pair replacement without touching automatic rotation."""
     card = Card.objects.select_related("deck").get(pk=card.pk)
-    if card.kind != "vocabulary" or not card.ready or card.archived or card.deck.archived:
+    if not card.ready or card.archived or card.deck.archived:
         raise ValidationError("Only a Ready Vocabulary card with saved examples can prepare new ones.")
     if card.source_version != expected_source_version or card.active_pair_id != expected_pair_id:
         raise ValidationError("This page is out of date. Reload to see the current examples.", code="stale_source")
@@ -75,12 +73,12 @@ def definition_generated(card):
                                        provenance__definition_generated=True).exists()
 
 
-def duplicate(deck, kind, data):
-    cards = Card.objects.filter(deck=deck, kind=kind)
+def duplicate(deck, data):
+    cards = Card.objects.filter(deck=deck)
     if not data["explanation"].strip():
         return cards.filter(word=data["word"], target_language=data["target_language"],
                             native_language=data["native_language"]).order_by("pk").first()
-    key = identity(kind, data)
+    key = identity(data)
     existing = cards.filter(identity=key).first()
     if not existing:
         job = initial_inputs(deck).filter(provenance__input_identity=key).select_related("card").first()
@@ -88,23 +86,21 @@ def duplicate(deck, kind, data):
     return existing
 
 
-def create_prepared(deck, kind, data):
-    if kind != "vocabulary":
-        raise ValidationError("Only Vocabulary cards are supported.")
-    card = Card.objects.create(deck=deck, kind=kind, identity=identity(kind, data), ready=False,
+def create_prepared(deck, data):
+    card = Card.objects.create(deck=deck, identity=identity(data), ready=False,
                                **data, **lexical.columns(lexical.parts(data["explanation"])))
     new_generation(card)
     return card
 
 
 @transaction.atomic
-def create_card(deck, kind, fields):
+def create_card(deck, fields):
     deck = Deck.objects.get(pk=deck.pk)
     if deck.archived:
         raise ValidationError("Restore this deck before changing its sources.")
-    data = validate_source(kind, fields)
-    existing = duplicate(deck, kind, data)
-    return (existing, False) if existing else (create_prepared(deck, kind, data), True)
+    data = validate_source(fields)
+    existing = duplicate(deck, data)
+    return (existing, False) if existing else (create_prepared(deck, data), True)
 
 
 def invalidate_cards(cards):
@@ -116,7 +112,7 @@ def invalidate_cards(cards):
 
 
 @transaction.atomic
-def save_card(deck, kind, fields, card=None, *, expected_identity=None):
+def save_card(deck, fields, card=None, *, expected_identity=None):
     deck = Deck.objects.get(pk=deck.pk)
     if deck.archived:
         raise ValidationError("Restore this deck before changing its sources.")
@@ -125,23 +121,20 @@ def save_card(deck, kind, fields, card=None, *, expected_identity=None):
         card = Card.objects.get(pk=card.pk)
         if card.archived:
             raise ValidationError("Restore this card before changing its source.")
-        if card.kind != "vocabulary":
-            # Retired rows keep their source and progress read-only until #43 removes them.
-            raise ValidationError("This retired card is read-only; only Vocabulary cards can edit their source.")
         if card.identity != expected_identity:
             raise ValidationError("This source changed after you opened the form. Reload the page before saving.", code="stale_source")
-    data = validate_source(kind, fields)
+    data = validate_source(fields)
     # Browser textareas submit CRLF even when the displayed source has not changed.
     if card is not None and data["explanation"].replace("\r\n", "\n") == card.explanation.replace("\r\n", "\n"):
         data["explanation"] = card.explanation
-    key = identity(kind, data)
-    existing = duplicate(deck, kind, data)
+    key = identity(data)
+    existing = duplicate(deck, data)
     if existing and card and existing.pk == card.pk:
         existing = None
     if existing:
         raise ValidationError("This source already exists in this deck, including archived cards.")
     if card is None:
-        return create_prepared(deck, kind, data)
+        return create_prepared(deck, data)
     reset = key != card.identity
     if reset:
         invalidate_cards(Card.objects.filter(pk=card.pk))
@@ -167,17 +160,15 @@ def save_card(deck, kind, fields, card=None, *, expected_identity=None):
     return card
 
 
-def read_csv(content, kind):
-    if kind not in SCHEMAS:
-        raise ValidationError("Only Vocabulary cards are supported.")
+def read_csv(content):
     if len(content) > 5 * 1024 * 1024:
         raise ValidationError("CSV imports are limited to 5 MB; split this file into smaller batches.")
     try:
         reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
         headers = reader.fieldnames or []
-        required = set(SCHEMAS[kind]) - {"explanation"}
-        if len(headers) != len(set(headers)) or not required <= set(headers) <= set(SCHEMAS[kind]):
-            raise ValidationError("Use unique source headers: " + ", ".join(SCHEMAS[kind]) +
+        required = set(SOURCE_FIELDS) - {"explanation"}
+        if len(headers) != len(set(headers)) or not required <= set(headers) <= set(SOURCE_FIELDS):
+            raise ValidationError("Use unique source headers: " + ", ".join(SOURCE_FIELDS) +
                                   ". The explanation column may be omitted.")
         rows = []
         for index, row in enumerate(reader, 2):
@@ -186,7 +177,7 @@ def read_csv(content, kind):
             try:
                 if None in row or any(v is None for v in row.values()):
                     raise ValidationError("The record has the wrong number of fields.")
-                rows.append(validate_source(kind, row))
+                rows.append(validate_source(row))
             except ValidationError as e:
                 raise ValidationError(f"CSV record {index}: {' '.join(e.messages)}") from None
         if not rows:
@@ -196,22 +187,22 @@ def read_csv(content, kind):
         raise ValidationError("Use a valid UTF-8 CSV with standard quoting and complete records.") from None
 
 
-def import_csv(deck, kind, content):
-    prepared = [(data, identity(kind, data)) for data in read_csv(content, kind)]
+def import_csv(deck, content):
+    prepared = [(data, identity(data)) for data in read_csv(content)]
     with transaction.atomic():
         deck = Deck.objects.get(pk=deck.pk)
         if deck.archived:
             raise ValidationError("Restore this deck before importing.")
         keys = set(Card.objects.filter(deck=deck).values_list("identity", flat=True))
         keys.update(key for key in initial_inputs(deck).values_list("provenance__input_identity", flat=True) if key)
-        expressions = set(Card.objects.filter(deck=deck, kind="vocabulary").values_list("word", "target_language", "native_language"))
+        expressions = set(Card.objects.filter(deck=deck).values_list("word", "target_language", "native_language"))
         created, skipped = 0, 0
         for data, key in prepared:
             expression = (data["word"], data["target_language"], data["native_language"])
             if key in keys or (not data["explanation"].strip() and expression in expressions):
                 skipped += 1
                 continue
-            create_prepared(deck, kind, data)
+            create_prepared(deck, data)
             keys.add(key)
             expressions.add(expression)
             created += 1

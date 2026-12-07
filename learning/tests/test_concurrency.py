@@ -96,7 +96,7 @@ class ConcurrencyTests(TransactionTestCase):
 
     def test_concurrent_generation_claims_are_distinct(self):
         for word in ["first","second"]:
-            authoring.save_card(self.deck,"vocabulary",{**VOCAB,"word":word})
+            authoring.save_card(self.deck, {**VOCAB,"word":word})
         barrier=threading.Barrier(2)
         def claim(_):
             try:
@@ -109,7 +109,7 @@ class ConcurrencyTests(TransactionTestCase):
         self.assertEqual(GenerationJob.objects.filter(state="processing",started_at__isnull=False,deadline__isnull=False).count(),2)
 
     def test_concurrent_manual_regeneration_requests_coalesce_into_one_job(self):
-        card=authoring.save_card(self.deck,"vocabulary",{**VOCAB,"word":"manual-regen"})
+        card=authoring.save_card(self.deck, {**VOCAB,"word":"manual-regen"})
         job=card.generation_jobs.get(mode="initial")
         job.state="processing";job.started_at=timezone.now();job.deadline=job.started_at+timedelta(seconds=300);job.save()
         work.save_pair(job.pk,job.claim,PAIR,{"model":"test"})
@@ -159,7 +159,7 @@ class ConcurrencyTests(TransactionTestCase):
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         cards=[];old=timezone.now()-timedelta(hours=2)
         for index,word in enumerate(["stall-a","stall-b","review-stall","healthy"]):
-            card=authoring.save_card(self.deck,"vocabulary",{**VOCAB,"word":word});cards.append(card)
+            card=authoring.save_card(self.deck, {**VOCAB,"word":word});cards.append(card)
             card.generation_jobs.update(requested_at=old+timedelta(seconds=index))
         started=time.monotonic();anchor=timezone.now()
         try:

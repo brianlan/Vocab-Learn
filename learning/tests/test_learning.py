@@ -41,7 +41,7 @@ _fixture_words = count(1)
 def ready_card(deck, **overrides):
     """Synchronous Ready Vocabulary fixture; a unique word avoids duplicate rejection."""
     fields = {**VOCAB, "word": overrides.pop("word", f"fixture word {next(_fixture_words)}"), **overrides}
-    card = authoring.save_card(deck, "vocabulary", fields)
+    card = authoring.save_card(deck, fields)
     job = card.generation_jobs.get(mode="initial")
     job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at + timedelta(seconds=300); job.save()
     work.save_pair(job.pk, job.claim, PAIR, {"model": "test"})
@@ -76,7 +76,7 @@ class LearningTests(TestCase):
         return ready_card(self.deck, **overrides)
 
     def vocabulary(self, **overrides):
-        return authoring.save_card(self.deck, "vocabulary", {**VOCAB, **overrides})
+        return authoring.save_card(self.deck, {**VOCAB, **overrides})
 
     def ready(self, card):
         job = card.generation_jobs.get(mode="initial")
@@ -106,17 +106,17 @@ class LearningTests(TestCase):
     def test_csv_duplicate_and_independent_atomic_rollback(self):
         """ENTRY-CSV-DEDUP / ENTRY-CSV-ROLLBACK: absent valid rows precede an invalid row."""
         content = Path("docs/examples/vocabulary-cards.csv").read_bytes()
-        created, skipped = authoring.import_csv(self.deck, "vocabulary", b"\xef\xbb\xbf"+content)
+        created, skipped = authoring.import_csv(self.deck, b"\xef\xbb\xbf"+content)
         jobs = GenerationJob.objects.count()
         self.assertEqual((created, skipped), (3, 0))
-        self.assertEqual(authoring.import_csv(self.deck, "vocabulary", content), (0, 3))
+        self.assertEqual(authoring.import_csv(self.deck, content), (0, 3))
         self.assertEqual(GenerationJob.objects.count(), jobs)  # skipped rows prepare nothing
         independent = Deck.objects.create(owner=self.user, name="Atomic")
         z = ready_card(independent)
         rollback_jobs = GenerationJob.objects.count()
         bad = b"word,explanation,native_language,target_language\nnew-a,meaning,Chinese,English\nnew-b,meaning,Spanish,English\nbad,meaning,Spanish,Spanish\n"
         with self.assertRaisesMessage(ValidationError, "record 4"):
-            authoring.import_csv(independent, "vocabulary", bad)
+            authoring.import_csv(independent, bad)
         self.assertEqual(list(independent.cards.values_list("pk", flat=True)), [z.pk])
         self.assertEqual(GenerationJob.objects.count(), rollback_jobs)
 
@@ -128,23 +128,13 @@ class LearningTests(TestCase):
         stale = review.submit(presentation, "speak", 2.0, path.name)
         follower = review.next_question(self.user, None)  # the same card in the other scope
         review.submit(follower, "forgot")  # scoring bumps progress_version and supersedes the first attempt
-        authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": "queued behind"})
+        authoring.save_card(self.deck, {**VOCAB, "word": "queued behind"})
         receipt = work.claim_work()
         self.assertIsNotNone(receipt)
         self.assertEqual(receipt[0], "generation")
         stale.refresh_from_db()
         self.assertEqual(stale.state, "closed_unassessed")
         self.assertEqual(ScoredReview.objects.count(), 1)
-
-    def test_programmatic_intake_is_vocabulary_only(self):
-        """The shared row writer and the CSV helper reject the retired kind without side effects."""
-        with self.assertRaisesMessage(ValidationError, "Only Vocabulary cards are supported"):
-            authoring.create_prepared(self.deck, "generic", {**VOCAB})
-        with self.assertRaisesMessage(ValidationError, "Only Vocabulary cards are supported"):
-            authoring.import_csv(self.deck, "generic",
-                b"word,explanation,native_language,target_language\na,b,Chinese,English\n")
-        self.assertFalse(Card.objects.exists())
-        self.assertFalse(GenerationJob.objects.exists())
 
     def test_card_form_languages_prefill_from_preferences_then_card(self):
         """Saved preferences prefill creation; an edit prefills the card's own languages (review 4)."""
@@ -161,16 +151,16 @@ class LearningTests(TestCase):
 
     def test_csv_multiline_schema_and_same_language_validation(self):
         csv = b'word,explanation,native_language,target_language\n"Two plus two?","**Bold**\n<u>note</u>",Chinese,English\n'
-        self.assertEqual(authoring.import_csv(self.deck, "vocabulary", csv), (1, 0))
+        self.assertEqual(authoring.import_csv(self.deck, csv), (1, 0))
         self.assertIn("\n", self.deck.cards.get().explanation)
         for invalid in [b"word,word,explanation\na,b,c", b"word,explanation\na,b", b"invalid\xff"]:
             with self.assertRaises(ValidationError):
-                authoring.import_csv(self.deck, "vocabulary", invalid)
+                authoring.import_csv(self.deck, invalid)
         with self.assertRaises(ValidationError):
             self.vocabulary(target_language="Spanish", native_language="Spanish")
         for target,native in authoring.LANGUAGE_PAIRS:
             self.vocabulary(word=target+native, target_language=target, native_language=native)
-        self.assertEqual(Card.objects.filter(kind="vocabulary").count(), 4)
+        self.assertEqual(Card.objects.count(), 4)
 
     def test_safe_markdown_identity_and_literal_blank_markers(self):
         text = Path("docs/specs/v1.md").read_text()
@@ -215,7 +205,7 @@ class LearningTests(TestCase):
     def test_bulk_generation_waits_for_capacity_without_spending_execution_budget(self):
         content="word,explanation,native_language,target_language\n"+"".join(
             f"word-{i},One intended meaning.,Chinese,English\n" for i in range(1201))
-        self.assertEqual(authoring.import_csv(self.deck,"vocabulary",content.encode()),(1201,0))
+        self.assertEqual(authoring.import_csv(self.deck, content.encode()),(1201,0))
         now=timezone.now()+timedelta(hours=2)
         with patch("learning.work.timezone.now",return_value=now):
             work.expire_generations()
@@ -436,10 +426,10 @@ class LearningTests(TestCase):
         newest=authoring.new_generation(duplicate.card);newest.state="failed";newest.save()
         busy=failed(self.vocabulary(word="already-waiting"));authoring.new_generation(busy.card)
         changed=self.vocabulary(word="revised");old=failed(changed)
-        authoring.save_card(self.deck,"vocabulary",{**VOCAB,"word":"revised","explanation":"A new sense."},changed)
+        authoring.save_card(self.deck, {**VOCAB,"word":"revised","explanation":"A new sense."},changed)
         archived=failed(self.vocabulary(word="archived"));Card.objects.filter(pk=archived.card_id).update(archived=True)
         foreign_deck=Deck.objects.create(owner=self.other,name="Private")
-        foreign=failed(authoring.save_card(foreign_deck,"vocabulary",VOCAB))
+        foreign=failed(authoring.save_card(foreign_deck, VOCAB))
         ready=self.ready(self.vocabulary(word="ready"));self.score(ready,"E")
         before_cards=list(Card.objects.order_by("pk").values())
         before_reviews=list(ScoredReview.objects.values())
@@ -501,7 +491,7 @@ class LearningTests(TestCase):
         pair=work.save_pair(job.pk,job.claim,PAIR,{})
         self.assertEqual(work.save_pair(job.pk,job.claim,PAIR,{}).pk,pair.pk)
         self.assertEqual(ExamplePair.objects.count(),1)
-        card=authoring.save_card(self.deck,"vocabulary",{**VOCAB,"explanation":"Another intended meaning."},card)
+        card=authoring.save_card(self.deck, {**VOCAB,"explanation":"Another intended meaning."},card)
         self.assertFalse(card.ready)
         self.assertEqual(work.save_pair(job.pk,old,PAIR,{}).pk,pair.pk)
         card.refresh_from_db(); self.assertFalse(card.ready); self.assertIsNone(card.active_pair_id)
@@ -683,7 +673,7 @@ class LearningTests(TestCase):
         stale=old_reviewer.active_pair;stale.provenance={**current,"reviewer":{"prompt_version":"example-review-v0"}};stale.save()
         self.vocabulary(word="not-ready")
         foreign_deck=Deck.objects.create(owner=self.other,name="Private")
-        foreign=self.ready(authoring.save_card(foreign_deck,"vocabulary",VOCAB))
+        foreign=self.ready(authoring.save_card(foreign_deck, VOCAB))
         output=io.StringIO()
         with patch("learning.providers.generate") as generate:
             call_command("refresh_examples",self.user.username,dry_run=True,stdout=output)
@@ -839,7 +829,7 @@ class LearningTests(TestCase):
         self.assertEqual(ScoredReview.objects.count(),1)
         card.due=timezone.now()-timedelta(seconds=1); card.save(update_fields=["due"])
         p=self.present(); a=self.spoken(p)
-        card=authoring.save_card(self.deck,"vocabulary",{**VOCAB,"word":"two plus three","explanation":"A different intended sense."},card)
+        card=authoring.save_card(self.deck, {**VOCAB,"word":"two plus three","explanation":"A different intended sense."},card)
         review.commit_grade(a.pk,a.claim,"E",[],"old source")
         card.refresh_from_db(); self.assertEqual(card.fsrs,{})
         self.assertEqual(ScoredReview.objects.count(),1)
@@ -1023,7 +1013,7 @@ class LearningTests(TestCase):
             for direction,action in product(["recognition","production"],["skip","forgot","speak"]):
                 with self.subTest(target=target,native=native,direction=direction,action=action):
                     deck=Deck.objects.create(owner=self.user,name=f"{target}/{native}/{direction}/{action}")
-                    card=authoring.save_card(deck,"vocabulary",{**VOCAB,"target_language":target,"native_language":native,
+                    card=authoring.save_card(deck, {**VOCAB,"target_language":target,"native_language":native,
                         "word":"misunderstanding" if target=="English" else "malentendido"})
                     job=card.generation_jobs.get();job.state="processing";job.started_at=timezone.now();job.deadline=job.started_at+timedelta(seconds=300);job.save()
                     data={**PAIR}
@@ -1125,7 +1115,7 @@ class LearningTests(TestCase):
         private_deck=Deck.objects.create(owner=self.other,name="Private")
         private_card=ready_card(private_deck)
         archived_deck=Deck.objects.create(owner=self.user,name="Archived deck",archived=True)
-        Card.objects.create(deck=archived_deck,kind="vocabulary",identity="archived-deck-fixture",ready=True,
+        Card.objects.create(deck=archived_deck,identity="archived-deck-fixture",ready=True,
                             word="archived fixture",explanation="",target_language="English",native_language="Chinese")
         ids=list(review.queue(self.user,self.deck).values_list("pk",flat=True))
         expected=[cards[index].pk for cards in [forgot,reviewed] for index in [1,2,0]]
@@ -1361,7 +1351,7 @@ class LearningTests(TestCase):
         self.score(card)
         card.refresh_from_db();before=(card.source_version,card.progress_version,card.fsrs)
         wrapped=f"**{card.explanation}**"
-        card=authoring.save_card(self.deck,"vocabulary",{**VOCAB,"word":card.word,"explanation":wrapped},card)
+        card=authoring.save_card(self.deck, {**VOCAB,"word":card.word,"explanation":wrapped},card)
         self.assertEqual((card.source_version,card.progress_version,card.fsrs),before)
 
     def test_archive_restore_does_not_revive_old_execution(self):
@@ -1480,7 +1470,7 @@ class LearningTests(TestCase):
             {"source_version":card.source_version,"pair_id":card.active_pair_id}).status_code,403)
         preparing=self.vocabulary(word="preparing")  # not ready yet and no active pair
         deckless_deck=Deck.objects.create(owner=self.user,name="Archived deck")
-        in_archived_deck=self.ready(authoring.save_card(deckless_deck,"vocabulary",dict(VOCAB,word="archived-deck")))
+        in_archived_deck=self.ready(authoring.save_card(deckless_deck, dict(VOCAB,word="archived-deck")))
         authoring.archive_deck(deckless_deck,True)
         archived=self.ready(self.vocabulary(word="archived"));authoring.archive_card(archived,True)
         fences=[(card.pk,{"source_version":card.source_version+1,"pair_id":card.active_pair_id}),
@@ -1743,7 +1733,7 @@ class LearningTests(TestCase):
             raced=self.ready(self.vocabulary(word=word))
             pending=self.claim_manual(self.manual_regeneration(raced))
             if word=="stale-source":
-                authoring.save_card(raced.deck,"vocabulary",dict(VOCAB,word=word,explanation="A changed meaning for the same word."),raced)
+                authoring.save_card(raced.deck, dict(VOCAB,word=word,explanation="A changed meaning for the same word."),raced)
             else:
                 authoring.archive_card(raced,True)
             pending.refresh_from_db()
@@ -1919,7 +1909,7 @@ class LearningTests(TestCase):
         submitted=review.submit(all_question,"speak",2,path.name)
         self.assertEqual(submitted.state,"submitted")
         other_deck=Deck.objects.create(owner=self.user,name="Other scope deck")
-        self.ready(authoring.save_card(other_deck,"vocabulary",dict(VOCAB,word="scope-keeper")))
+        self.ready(authoring.save_card(other_deck, dict(VOCAB,word="scope-keeper")))
         other_question=review.next_question(self.user,other_deck)  # an unfinished question in another scope
         other_frozen=other_question.snapshot.copy()
         card.refresh_from_db()

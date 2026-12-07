@@ -11,8 +11,10 @@ from learning.models import Card, GenerationJob
 
 
 def source_digest(card):
-    source = {name: getattr(card, name) for name in ["id", "deck_id", "kind", "word", "explanation", "identity",
+    # The constant kind tag keeps source digests compatible with pre-migration manifests until #44 renames this command.
+    source = {name: getattr(card, name) for name in ["id", "deck_id", "word", "explanation", "identity",
                                                     "source_version", "target_language", "native_language"]}
+    source["kind"] = "vocabulary"
     return hashlib.sha256(json.dumps(source, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -62,7 +64,7 @@ class Command(BaseCommand):
         completions = {job.card_id: job for job in GenerationJob.objects.filter(mode="initial").order_by("requested_at", "pk")
                        if job.provenance.get("definition_completed") or "teaching_details" in job.provenance}
         records = []
-        for card in Card.objects.filter(kind="vocabulary", definition__isnull=True).order_by("pk"):
+        for card in Card.objects.filter(definition__isnull=True).order_by("pk"):
             details = lexical.parts(card.explanation)
             job = completions.get(card.pk)
             if job and job.source_version == card.source_version:
@@ -102,7 +104,7 @@ class Command(BaseCommand):
             if not isinstance(record, dict) or type(record.get("id")) is not int or record["id"] in seen:
                 raise CommandError("Every manifest record must have a unique integer card ID.")
             seen.add(record["id"])
-            card = Card.objects.filter(pk=record["id"], kind="vocabulary").first()
+            card = Card.objects.filter(pk=record["id"]).first()
             if card is None or record.get("source_sha256") != source_digest(card):
                 raise CommandError(f"Card {record['id']}: source changed or unavailable. Export and review a fresh plan.")
             fields = record["fields"]

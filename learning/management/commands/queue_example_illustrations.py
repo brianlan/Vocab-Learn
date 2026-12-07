@@ -26,7 +26,7 @@ class Command(BaseCommand):
             raise CommandError("ILLUSTRATION_ENDPOINT is not configured; illustration queueing is disabled.")
         if options["limit"] < 1:
             raise CommandError("--limit must be a positive number of illustrations.")
-        cards = Card.objects.filter(deck__owner=user, kind="vocabulary", ready=True, archived=False,
+        cards = Card.objects.filter(deck__owner=user, ready=True, archived=False,
             deck__archived=False, active_pair__isnull=False).select_related("active_pair").order_by("pk")
         missing = failed = queued = processing = ready = enqueued = 0
         for card in cards:

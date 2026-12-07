@@ -129,7 +129,7 @@ class IllustrationTests(TestCase):
         self.output = io.StringIO()
 
     def vocabulary(self, **overrides):
-        return authoring.save_card(self.deck, "vocabulary", {**VOCAB, **overrides})
+        return authoring.save_card(self.deck, {**VOCAB, **overrides})
 
     def ready(self, card, data=PAIR):
         job = card.generation_jobs.get(mode="initial")
@@ -547,7 +547,7 @@ class IllustrationTests(TestCase):
         missing = self.ready(self.vocabulary(word="missing"))
         broken = self.ready(self.vocabulary(word="broken"))
         foreign_deck = __import__("learning.models", fromlist=["Deck"]).Deck.objects.create(owner=self.other, name="Elsewhere")
-        foreign = self.ready(authoring.save_card(foreign_deck, "vocabulary", VOCAB))
+        foreign = self.ready(authoring.save_card(foreign_deck, VOCAB))
         self.row(foreign).delete()
         missing.active_pair.illustration.delete()
         ExampleIllustration.objects.filter(pk=self.row(broken).pk).update(
@@ -676,7 +676,7 @@ class IllustrationWorkerTests(TransactionTestCase):
     def prepared_card(self):
         user = get_user_model().objects.create_user("render-worker")
         deck = Deck.objects.create(owner=user, name="Rendered")
-        card = authoring.save_card(deck, "vocabulary", VOCAB)
+        card = authoring.save_card(deck, VOCAB)
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         work.save_pair(job.pk, job.claim, PAIR, {"model": "test"})

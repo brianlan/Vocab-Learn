@@ -68,10 +68,10 @@ def create_vocabulary(request, owner, deck_id):
         data = json.loads(body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, RecursionError):
         return JsonResponse({"error": "Supply a valid UTF-8 JSON object."}, status=400)
-    if not isinstance(data, dict) or set(data) - set(authoring.SCHEMAS["vocabulary"]):
+    if not isinstance(data, dict) or set(data) - set(authoring.SOURCE_FIELDS):
         return JsonResponse({"error": "Use only word, target_language, native_language and optional explanation."}, status=400)
     try:
-        card, created = authoring.create_card(deck, "vocabulary", data)
+        card, created = authoring.create_card(deck, data)
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
     return JsonResponse({**representation(card), "created": created}, status=201 if created else 200,
@@ -80,7 +80,7 @@ def create_vocabulary(request, owner, deck_id):
 
 @authorized("GET")
 def vocabulary(request, owner, card_id):
-    card = Card.objects.filter(pk=card_id, kind="vocabulary", deck__owner=owner).first()
+    card = Card.objects.filter(pk=card_id, deck__owner=owner).first()
     if not card:
         return JsonResponse({"error": "Private Vocabulary Card not found."}, status=404)
     work.expire_generations()

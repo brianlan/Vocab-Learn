@@ -123,8 +123,10 @@ def enqueue_speech(pair, *, backfill=False):
         SpeechClip.objects.get_or_create(pair=pair, side=side, defaults={"language": language, "backfill": backfill})
 
 
-def available_speech(pair):
-    return {clip.side: clip for clip in SpeechClip.objects.filter(pair=pair, state="done").exclude(file="")}
+def available_speech(pair_id):
+    """Ready speech clips of one frozen pair whose files still exist on disk."""
+    return {clip.side: clip for clip in SpeechClip.objects.filter(pair_id=pair_id, state="done").exclude(file="")
+            if (settings.TTS_DIR/clip.file).is_file()}
 
 
 def expire_speech():
@@ -369,7 +371,7 @@ def save_definition(job_id, claim, details, provenance):
         return False
     source = {key: getattr(job.card, key) for key in ["word", "target_language", "native_language"]}
     explanation = lexical.combine(job.card.explanation, provenance.get("fields", {}))
-    key = identity("vocabulary", {**source, "explanation": explanation})
+    key = identity({**source, "explanation": explanation})
     if Card.objects.filter(deck=job.card.deck, identity=key).exclude(pk=job.card_id).exists():
         raise providers.StageError("DEFINITION", "The completed source already exists in this deck. Update this card's intended meaning.", "content")
     Card.objects.filter(pk=job.card_id).update(explanation=explanation, identity=key, **lexical.columns(details))

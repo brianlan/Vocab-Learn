@@ -128,7 +128,7 @@ class SelectionAddTests(TestCase):
     def test_bootstrap_is_minimal_owner_scoped_sorted_and_safe_for_json_script(self):
         dangerous = '</script><img src=x onerror="bad()"> & deck'
         extra = Deck.objects.create(owner=self.owner, name=dangerous, description="private description")
-        authoring.create_card(self.deck, "vocabulary", {"word": "Visible expression", "explanation": "",
+        authoring.create_card(self.deck, {"word": "Visible expression", "explanation": "",
                                                         "target_language": "English", "native_language": "Chinese"})
         key, token = api_keys.issue(self.owner)
         data = self.bootstrap()
@@ -317,7 +317,7 @@ class SelectionAddTests(TestCase):
         self.assertFalse(LearnerPreferences.objects.exists())
 
     def test_active_and_archived_duplicates_preserve_source_progress_examples_and_frozen_history(self):
-        card, _ = authoring.create_card(self.deck, "vocabulary", {"word": "absorb", "explanation": "An authored meaning.",
+        card, _ = authoring.create_card(self.deck, {"word": "absorb", "explanation": "An authored meaning.",
                                                                "target_language": "English", "native_language": "Chinese"})
         pair = ExamplePair.objects.create(card=card, source_version=1, target_sentence="We absorb water.",
             target_highlight="absorb", target_highlight_start=3, native_sentence="我们吸收水。", native_highlight="吸收", native_highlight_start=2)
@@ -367,7 +367,7 @@ class SelectionAddTests(TestCase):
         _, token = api_keys.issue(self.owner)
         response = self.client.post(api_url, json.dumps(source), content_type="application/json", HTTP_AUTHORIZATION="Bearer " + token)
         self.assertEqual(response.status_code, 201)
-        response = self.client.post(reverse("card_create", args=[self.deck.pk]) + "?kind=vocabulary",
+        response = self.client.post(reverse("card_create", args=[self.deck.pk]),
                                     {**source, "word": "ordinary form"}, HTTP_X_CSRFTOKEN=self.csrf)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.post(self.source).status_code, 403)

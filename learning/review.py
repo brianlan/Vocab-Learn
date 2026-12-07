@@ -19,9 +19,7 @@ TERMINAL = {"assessed", "skipped", "closed_unassessed"}
 
 
 def available(user, deck=None):
-    """Practice candidates are Vocabulary only; retired Generic rows stay excluded until the
-    schema-removal migration deletes them."""
-    cards = Card.objects.filter(deck__owner=user, archived=False, deck__archived=False, ready=True, kind="vocabulary")
+    cards = Card.objects.filter(deck__owner=user, archived=False, deck__archived=False, ready=True)
     cards = cards.filter(deck=deck) if deck else cards
     return cards.annotate(_available_at=Greatest("due", Coalesce("deferred_until", "due")))
 
@@ -36,7 +34,7 @@ def queue(user, deck=None):
 
 
 def snapshot(card):
-    base = {"kind": card.kind, "explanation": card.explanation, "source_version": card.source_version}
+    base = {"explanation": card.explanation, "source_version": card.source_version}
     pair = card.cue_pair
     recognition = card.cue_direction == "recognition"
     sentence, expression = ((pair.target_sentence, pair.target_highlight) if recognition else (pair.native_sentence, pair.native_highlight))
@@ -67,6 +65,13 @@ def adopt_corrected_cue(card):
         card.save(update_fields=["cue_pair"])
 
 
+def front_context(p):
+    """Front-safe cue fields: nothing hidden reaches the template or client before a committed action."""
+    cue_key = "target_language" if p.snapshot["direction"] == "recognition" else "native_language"
+    return {"question_html": p.snapshot["question_html"], "direction": p.snapshot["direction"],
+            "language": p.snapshot["language"], "cue_language": p.snapshot.get(cue_key, "")}
+
+
 @transaction.atomic
 def next_question(user, deck=None):
     current = Presentation.objects.filter(user=user, scope_deck=deck, invalidated=False).filter(
@@ -83,19 +88,18 @@ def next_question(user, deck=None):
     card = queue(user, deck).first()
     if not card:
         return None
-    if card.kind == "vocabulary":
-        adopt_corrected_cue(card)
-        if card.cue_pair_id is None:
-            candidate = card.generation_jobs.filter(mode="rotation", token=card.rotation_token, source_version=card.source_version,
-                                                     state="done", result__isnull=False).first() if card.rotation_token else None
-            if candidate:
-                card.active_pair, card.rotation_token = candidate.result, None
-            if not card.direction_block or card.direction_index >= 2:
-                card.direction_block = random.sample(["recognition", "production"], 2)
-                card.direction_index = 0
-            card.cue_direction = card.direction_block[card.direction_index]
-            card.cue_pair = card.active_pair
-            card.save(update_fields=["active_pair", "rotation_token", "direction_block", "direction_index", "cue_direction", "cue_pair"])
+    adopt_corrected_cue(card)
+    if card.cue_pair_id is None:
+        candidate = card.generation_jobs.filter(mode="rotation", token=card.rotation_token, source_version=card.source_version,
+                                                 state="done", result__isnull=False).first() if card.rotation_token else None
+        if candidate:
+            card.active_pair, card.rotation_token = candidate.result, None
+        if not card.direction_block or card.direction_index >= 2:
+            card.direction_block = random.sample(["recognition", "production"], 2)
+            card.direction_index = 0
+        card.cue_direction = card.direction_block[card.direction_index]
+        card.cue_pair = card.active_pair
+        card.save(update_fields=["active_pair", "rotation_token", "direction_block", "direction_index", "cue_direction", "cue_pair"])
     frozen = snapshot(card)
     return Presentation.objects.create(user=user, scope_deck=deck, card=card, source_version=card.source_version,
         progress_version=card.progress_version, snapshot=frozen,
@@ -105,8 +109,7 @@ def next_question(user, deck=None):
 
 def valid_presentation(p, anchor=None):
     card = Card.objects.select_related("deck").get(pk=p.card_id)
-    # Retired Generic snapshots can never be resumed, submitted, retried or graded.
-    return (card.kind == "vocabulary" and not p.invalidated and not card.archived and not card.deck.archived and card.ready and
+    return (not p.invalidated and not card.archived and not card.deck.archived and card.ready and
             card.deck.owner_id == p.user_id and card.source_version == p.source_version and
             card.progress_version == p.progress_version and card.due <= (anchor or timezone.now()) and
             (card.cue_pair_id == p.snapshot.get("pair_id") and card.cue_direction == p.snapshot["direction"]))
@@ -114,10 +117,9 @@ def valid_presentation(p, anchor=None):
 
 def defer(p):
     if not p.invalidated:
-        # A stale tab must not postpone a newer review or a revised source. Retired cards are
-        # never rescheduled; their unfinished attempts simply close unassessed.
+        # A stale tab must not postpone a newer review or a revised source.
         Card.objects.filter(pk=p.card_id, source_version=p.source_version, progress_version=p.progress_version,
-            deck__owner_id=p.user_id, archived=False, deck__archived=False, kind="vocabulary").update(
+            deck__owner_id=p.user_id, archived=False, deck__archived=False).update(
                 deferred_until=timezone.now()+timedelta(minutes=30))
 
 
@@ -126,17 +128,12 @@ def restart(p):
     p = Presentation.objects.get(pk=p.pk)
     if Attempt.objects.filter(presentation=p).exists():
         return p
+    if not valid_presentation(p):
+        return None
     p.invalidated = True
     p.save(update_fields=["invalidated"])
-    if not valid_presentation_for_restart(p):
-        return None
     return Presentation.objects.create(user=p.user, scope_deck=p.scope_deck, card=p.card, source_version=p.source_version,
         progress_version=p.progress_version, snapshot=p.snapshot, budget=p.budget)
-
-
-def valid_presentation_for_restart(p):
-    p.invalidated = False
-    return valid_presentation(p)
 
 
 @transaction.atomic
@@ -202,14 +199,13 @@ def commit_grade(attempt_id, claim, grade, outcomes, reason, candidate=None):
     card.collection, card.streak = candidate["collection"], candidate["streak"]
     card.progress_version += 1
     card.review_count += 1
-    if card.kind == "vocabulary":
-        if grade in "DE" and card.collection == "Normal":
-            card.direction_index += 1
-            card.cue_pair, card.cue_direction = None, ""
-        card.generation_jobs.filter(mode="rotation", state__in=["queued", "processing", "failed", "done"]).update(state="cancelled")
-        card.rotation_token = uuid.uuid4() if grade == "E" and card.collection == "Normal" else None
+    if grade in "DE" and card.collection == "Normal":
+        card.direction_index += 1
+        card.cue_pair, card.cue_direction = None, ""
+    card.generation_jobs.filter(mode="rotation", state__in=["queued", "processing", "failed", "done"]).update(state="cancelled")
+    card.rotation_token = uuid.uuid4() if grade == "E" and card.collection == "Normal" else None
     card.save()
-    if card.kind == "vocabulary" and card.rotation_token:
+    if card.rotation_token:
         new_generation(card, "rotation")
     a.grade, a.reason, a.outcomes, a.next_due, a.state = grade, reason, outcomes, card.due, "assessed"
     a.save(update_fields=["grade", "reason", "outcomes", "next_due", "state"])
@@ -227,12 +223,6 @@ def grade_units(units, duration, budget):
 def expire_attempt(a):
     a = Attempt.objects.select_related("presentation__card").get(pk=a.pk)
     now = timezone.now()
-    if a.presentation.card.kind != "vocabulary" and a.state in ("submitted", "processing", "failed"):
-        # A retired question can never be checked, retried or graded: close any unfinished attempt
-        # unassessed at the shared lifecycle seam and leave its schedule and scored history untouched.
-        a.state, a.claim, a.retryable = "closed_unassessed", uuid.uuid4(), False
-        a.save(update_fields=["state", "claim", "retryable"])
-        return a
     if a.state in ("submitted", "processing") and a.deadline:
         # An execution whose deadline exceeds the current budget predates it (legacy or config-shrunk);
         # its Stop-anchored window is unrecoverable, so it expires now instead of granting the old claim

@@ -34,9 +34,6 @@ class AuthoringKey(models.Model):
 
 class Card(models.Model):
     deck = models.ForeignKey(Deck, on_delete=models.CASCADE, related_name="cards")
-    kind = models.CharField(max_length=12, choices=[("generic", "Generic"), ("vocabulary", "Vocabulary")])
-    question = models.TextField(blank=True)
-    answer = models.TextField(blank=True)
     word = models.TextField(blank=True)
     explanation = models.TextField()
     definition = models.TextField(null=True, blank=True)
@@ -48,7 +45,7 @@ class Card(models.Model):
     source_version = models.PositiveIntegerField(default=1)
     progress_version = models.PositiveIntegerField(default=0)
     archived = models.BooleanField(default=False)
-    ready = models.BooleanField(default=True)
+    ready = models.BooleanField(default=False)
     due = models.DateTimeField(default=timezone.now, db_index=True)
     deferred_until = models.DateTimeField(null=True, blank=True, db_index=True)
     collection = models.CharField(max_length=8, default="Normal")
@@ -68,7 +65,7 @@ class Card(models.Model):
 
     @property
     def title(self):
-        return self.word if self.kind == "vocabulary" else self.question
+        return self.word
 
     @property
     def available_at(self):

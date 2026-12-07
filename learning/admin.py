@@ -15,7 +15,7 @@ class DeckAdmin(admin.ModelAdmin):
 
 @admin.register(Card)
 class CardAdmin(admin.ModelAdmin):
-    list_display = ["id", "kind", "deck", "collection", "ready", "archived"]
+    list_display = ["id", "deck", "collection", "ready", "archived"]
     readonly_fields = [f.name for f in Card._meta.fields]
 
     def has_add_permission(self, request):

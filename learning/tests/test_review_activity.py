@@ -32,11 +32,11 @@ class ReviewActivityTests(TestCase):
         card = card or self.card
         p = Presentation.objects.create(user=user, scope_deck=card.deck, card=card,
             source_version=card.source_version, progress_version=card.progress_version,
-            snapshot={"kind": card.kind}, budget=60)
+            snapshot={"explanation": "Fixture."}, budget=60)
         a = Attempt.objects.create(presentation=p, action="speak", state="assessed", submitted_at=when,
             duration=2, grade=grade, reason="Fixture review.")
         return ScoredReview.objects.create(attempt=a, card=card, user=user, grade=grade, reviewed_at=when,
-            next_due=when + timedelta(days=2), snapshot={"kind": card.kind}, fsrs_log={}, duration=2, budget=60)
+            next_due=when + timedelta(days=2), snapshot={"explanation": "Fixture."}, fsrs_log={}, duration=2, budget=60)
 
     def activity(self, user=None):
         return review_activity.annual_review_activity(user or self.user, today=TODAY)
@@ -100,7 +100,7 @@ class ReviewActivityTests(TestCase):
         for action, state in (("skip", "complete"), ("cancel", "cancelled")):
             p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=self.card,
                 source_version=self.card.source_version, progress_version=self.card.progress_version,
-                snapshot={"kind": self.card.kind}, budget=60)
+                snapshot={"explanation": "Fixture."}, budget=60)
             Attempt.objects.create(presentation=p, action=action, state=state, submitted_at=when,
                 duration=2, grade="", reason="Not scored.")
         self.assertEqual(self.activity()["total"], 1)
@@ -198,11 +198,11 @@ class ProgressHeatmapTests(TestCase):
     def review(self, card, when):
         p = Presentation.objects.create(user=self.user, scope_deck=card.deck, card=card,
             source_version=card.source_version, progress_version=card.progress_version,
-            snapshot={"kind": card.kind}, budget=60)
+            snapshot={"explanation": "Fixture."}, budget=60)
         a = Attempt.objects.create(presentation=p, action="speak", state="assessed", submitted_at=when,
             duration=2, grade="D", reason="Fixture review.")
         ScoredReview.objects.create(attempt=a, card=card, user=self.user, grade="D", reviewed_at=when,
-            next_due=when + timedelta(days=2), snapshot={"kind": card.kind}, fsrs_log={}, duration=2, budget=60)
+            next_due=when + timedelta(days=2), snapshot={"explanation": "Fixture."}, fsrs_log={}, duration=2, budget=60)
 
     def progress(self, query=""):
         return self.client.get(reverse("statistics") + query)

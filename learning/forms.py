@@ -33,7 +33,7 @@ class CardForm(forms.Form):
 
     def clean(self):
         cleaned = super().clean()
-        source = validate_source("vocabulary", cleaned)
+        source = validate_source(cleaned)
         if "source_identity" in self.fields:
             if not cleaned.get("source_identity"):
                 raise forms.ValidationError("This edit form is out of date. Reload the page before saving.")
