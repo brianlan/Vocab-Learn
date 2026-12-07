@@ -327,29 +327,24 @@ def legacy_practice(request, legacy_id=None):
 
 def practice_audio(request, p, attempt):
     """Playable clip URLs for the current reveal state; empty means no controls.
-    Before a committed action only the front-visible sentence is offered, so a guessed
-    URL or a re-rendered template can never surface the hidden counterpart."""
-    pair_id = p.snapshot.get("pair_id")
-    if not pair_id:
-        return {}
-    ready = set(work.available_speech(pair_id))
-    if attempt is None:
-        ready &= {"target" if p.snapshot.get("direction") == "recognition" else "native"}
+    Eligibility (front-only before a committed action) is the review module's rule; the view
+    only joins it with the shared on-disk clip lookup and builds the URLs."""
+    ready = work.available_speech(review.frozen_pair_id(p))
     return {side: {"side": side, "url": reverse("clip_audio", args=[p.pk, side])}
-            for side in ("target", "native") if side in ready}
+            for side in ("target", "native")
+            if side in ready and side in review.visible_sides(p, attempt)}
 
 
 @login_required
 @require_GET
 def clip_audio(request, presentation_id, side):
     p = get_object_or_404(Presentation.objects.select_related("card__deck"), pk=presentation_id, user=request.user)
-    visible = "target" if p.snapshot.get("direction") == "recognition" else "native"
     attempt = Attempt.objects.filter(presentation=p).first()
-    if attempt is None and (side != visible or not review.valid_presentation(p)):
+    if side not in review.visible_sides(p, attempt):
         raise Http404("This clip is not available.")
-    if side not in ("target", "native"):
+    if attempt is None and not review.valid_presentation(p):
         raise Http404("This clip is not available.")
-    clip = work.available_speech(p.snapshot.get("pair_id")).get(side)
+    clip = work.available_speech(review.frozen_pair_id(p)).get(side)
     if not clip:
         raise Http404("This clip is not available.")
     try:
@@ -382,7 +377,7 @@ def illustration_image(request, pair_id):
 def practice_illustration(p):
     """The frozen pair's ready-image URL for Practice; None renders no disclosure anywhere.
     One shared image serves both sides, so it never exposes a hidden sentence by itself."""
-    return illustration_url(p.snapshot.get("pair_id"))
+    return illustration_url(review.frozen_pair_id(p))
 
 
 def illustration_url(pair_id):
@@ -394,7 +389,7 @@ def render_back(request, a, audio, illustration):
     card = Card.objects.get(pk=p.card_id)
     next_review = (review.relative_due(a.next_due or card.available_at)
                    if a.state != "processing" and a.state != "submitted" else "After checking")
-    return render_to_string("learning/back.html", {"attempt": a, "p": p, "back": p.snapshot,
+    return render_to_string("learning/back.html", {"attempt": a, "p": p, "back": review.back_context(p),
         "explanation_html": render(p.snapshot["explanation"]).html, "label": review.LABELS.get(a.grade),
         "next_review": next_review,
         "practice_url": practice_url(p.scope_deck_id), "audio": audio, "illustration": illustration,

@@ -482,9 +482,18 @@ class GenericCleanupMigrationTests(TestCase):
                     user_id=user.pk, card_id=generic.pk, source_version=1, progress_version=0,
                     snapshot={"kind": "generic", "reference": "four"}, budget=12)
                 staged = Path(audio_folder) / "staged.audio"; staged.write_bytes(b"staged recording")
+                # A Generic recording normalized by work.normalize() leaves a companion beside the upload.
+                normalized = Path(audio_folder) / "staged.audio.wav"; normalized.write_bytes(b"normalized pcm")
+                missing_upload = Path(audio_folder) / "already-gone.audio"
                 generic_attempt = old.get_model("learning", "Attempt").objects.using(alias).create(
                     presentation_id=generic_presentation.pk, action="speak", state="submitted", audio_name="staged.audio",
                     submitted_at=now, audio_expires_at=now+timedelta(hours=1), deadline=now+timedelta(seconds=15))
+                unfiled = old.get_model("learning", "Presentation").objects.using(alias).create(
+                    user_id=user.pk, card_id=generic.pk, source_version=1, progress_version=0,
+                    snapshot={"kind": "generic"}, budget=12)
+                old.get_model("learning", "Attempt").objects.using(alias).create(
+                    presentation_id=unfiled.pk, action="speak", state="failed", audio_name="already-gone.audio",
+                    submitted_at=now, audio_expires_at=now+timedelta(hours=1))
                 old.get_model("learning", "ScoredReview").objects.using(alias).create(attempt_id=generic_attempt.pk,
                     card_id=generic.pk, user_id=user.pk, grade="D", reviewed_at=now, next_due=generic.due,
                     snapshot={"kind": "generic"}, fsrs_log={}, duration=2, budget=12)
@@ -505,7 +514,8 @@ class GenericCleanupMigrationTests(TestCase):
                     snapshot={"explanation": "Take in information."}, budget=12)
                 attempt = old.get_model("learning", "Attempt").objects.using(alias).create(
                     presentation_id=presentation.pk, action="speak", state="assessed", grade="D", transcript="absorb",
-                    submitted_at=now, audio_expires_at=now+timedelta(hours=1))
+                    audio_name="kept.audio", submitted_at=now, audio_expires_at=now+timedelta(hours=1))
+                kept = Path(audio_folder) / "kept.audio"; kept.write_bytes(b"vocabulary recording")
                 score = old.get_model("learning", "ScoredReview").objects.using(alias).create(attempt_id=attempt.pk,
                     card_id=vocabulary.pk, user_id=user.pk, grade="D", reviewed_at=now, next_due=vocabulary.due,
                     snapshot={"explanation": "Take in information."}, fsrs_log={"kept": True}, duration=2, budget=12)
@@ -524,6 +534,8 @@ class GenericCleanupMigrationTests(TestCase):
                 for row in cards.values():
                     self.assertNotIn("kind", row); self.assertNotIn("question", row); self.assertNotIn("answer", row)
                 self.assertFalse(staged.exists())
+                self.assertFalse(normalized.exists())
+                self.assertTrue(kept.exists())
                 # Every preserved row keeps its pre-migration values, and the ready default is tightened.
                 for name, pk in [("Card", vocabulary.pk)] + [(name, row.pk) for name, row in
                         [("ExamplePair", pair), ("SpeechClip", clip), ("ExampleIllustration", illustration),
@@ -538,6 +550,31 @@ class GenericCleanupMigrationTests(TestCase):
                 with connection.cursor() as cursor:
                     self.assertEqual(cursor.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                     self.assertEqual(cursor.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                connection.close()
+                del connections[alias]
+                del connections.databases[alias]
+
+    def test_0016_refuses_to_reverse(self):
+        """Rolling back below 0016 would rebuild the card table with NOT NULL kind columns; the
+        migration declines instead, and documented rollback is the pre-upgrade cold backup."""
+        alias = "generic_cleanup_reverse_test"
+        with tempfile.TemporaryDirectory() as folder:
+            config = copy.deepcopy(connections["default"].settings_dict)
+            config["NAME"] = str(Path(folder) / "legacy.sqlite3")
+            connections.databases[alias] = config
+            connection = connections[alias]
+            try:
+                target = [("learning", "0016_delete_generic_cards")]
+                executor = MigrationExecutor(connection); executor.migrate(target)
+                new = executor.loader.project_state(target).apps
+                learner = new.get_model("auth", "User").objects.using(alias).create(username="reversal", password="!")
+                deck = new.get_model("learning", "Deck").objects.using(alias).create(owner_id=learner.pk, name="Solo")
+                new.get_model("learning", "Card").objects.using(alias).create(
+                    deck_id=deck.pk, word="absorb", explanation="Take in information.", identity="kept")
+                from django.db.migrations.exceptions import IrreversibleError
+                with self.assertRaises(IrreversibleError):
+                    MigrationExecutor(connection).migrate([("learning", "0015_exampleillustration")])
             finally:
                 connection.close()
                 del connections[alias]

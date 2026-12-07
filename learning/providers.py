@@ -453,16 +453,9 @@ def validate_assessment(data, expected):
     return validate_units(data, expected)
 
 
-def assessment_task(snapshot):
-    # Legacy snapshots retain their original gloss; generated translations are not grading authority.
-    fields = ("direction", "word", "explanation", "question_text",
-              "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
-              "target_language", "native_language", "language", "highlight_start")
-    return {key: snapshot[key] for key in fields if key in snapshot}
-
-
 def audio_assessment(snapshot, audio_path, p=None):
-    """One audio-capable request returns validated answer units and profile provenance."""
+    """One audio-capable request returns validated answer units and profile provenance.
+    The snapshot arrives already projected to the grading allowlist (review.assessment_payload)."""
     p = p or profile("AUDIO_ASSESS")
     expected = [1]
     # Encoding and any transport read consume the remaining execution budget; the provider call
@@ -475,7 +468,7 @@ def audio_assessment(snapshot, audio_path, p=None):
     # The configured API mode selects the request family; there is never a fallback to the other family.
     caller = respond if p.api_mode == "responses" else chat
     data = caller(replace(p, timeout=remaining), assessment_prompt(snapshot),
-        {**assessment_task(snapshot), "expected_unit_ids": expected}, audio=audio)
+        {**snapshot, "expected_unit_ids": expected}, audio=audio)
     return validate_assessment(data, expected), p.metadata()
 
 

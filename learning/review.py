@@ -72,6 +72,37 @@ def front_context(p):
             "language": p.snapshot["language"], "cue_language": p.snapshot.get(cue_key, "")}
 
 
+def back_context(p):
+    """Frozen back fields the back template may show; grading and scheduling fields stay behind."""
+    s = p.snapshot
+    return {key: s[key] for key in ("word", "target_language", "native_language", "target_sentence",
+        "native_sentence", "definition_generated", "pronunciations", "synonyms") if key in s}
+
+
+def assessment_payload(snapshot):
+    # Legacy snapshots retain their original gloss; generated translations are not grading authority.
+    fields = ("direction", "word", "explanation", "question_text",
+              "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
+              "target_language", "native_language", "language", "highlight_start")
+    return {key: snapshot[key] for key in fields if key in snapshot}
+
+
+def frozen_pair_id(p):
+    """The example pair frozen into the question; clip and illustration lookups key off it."""
+    return p.snapshot.get("pair_id")
+
+
+def visible_sides(p, attempt=None):
+    """Clip sides the current reveal state may expose. Before a committed action only the
+    front-visible sentence is offered, so a guessed URL or a stale render can never surface
+    the hidden counterpart."""
+    if not frozen_pair_id(p):
+        return set()
+    if attempt is None:
+        return {"target" if p.snapshot["direction"] == "recognition" else "native"}
+    return {"target", "native"}
+
+
 @transaction.atomic
 def next_question(user, deck=None):
     current = Presentation.objects.filter(user=user, scope_deck=deck, invalidated=False).filter(
@@ -221,7 +252,7 @@ def grade_units(units, duration, budget):
 
 @transaction.atomic
 def expire_attempt(a):
-    a = Attempt.objects.select_related("presentation__card").get(pk=a.pk)
+    a = Attempt.objects.select_related("presentation").get(pk=a.pk)
     now = timezone.now()
     if a.state in ("submitted", "processing") and a.deadline:
         # An execution whose deadline exceeds the current budget predates it (legacy or config-shrunk);
