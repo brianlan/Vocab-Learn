@@ -19,15 +19,16 @@ TERMINAL = {"assessed", "skipped", "closed_unassessed"}
 
 
 def available(user, deck=None):
-    cards = Card.objects.filter(deck__owner=user, archived=False, deck__archived=False, ready=True)
+    """Practice candidates are Vocabulary only; retired Generic rows stay excluded until the
+    schema-removal migration deletes them."""
+    cards = Card.objects.filter(deck__owner=user, archived=False, deck__archived=False, ready=True, kind="vocabulary")
     cards = cards.filter(deck=deck) if deck else cards
     return cards.annotate(_available_at=Greatest("due", Coalesce("deferred_until", "due")))
 
 
 def queue(user, deck=None):
-    """Prioritize eligible reviews and randomly select among unseen Ready cards.
-    Legacy Generic rows stay excluded until the schema-removal migration deletes them."""
-    return available(user, deck).exclude(kind="generic").filter(_available_at__lte=timezone.now()).annotate(tier=Case(
+    """Prioritize eligible reviews and randomly select among unseen Ready cards."""
+    return available(user, deck).filter(_available_at__lte=timezone.now()).annotate(tier=Case(
             When(collection="Forgot", then=Value(0)), When(review_count__gt=0, then=Value(1)),
             default=Value(2), output_field=IntegerField())).order_by(
                 "tier", Case(When(tier__lt=2, then="due")),
@@ -104,17 +105,19 @@ def next_question(user, deck=None):
 
 def valid_presentation(p, anchor=None):
     card = Card.objects.select_related("deck").get(pk=p.card_id)
-    return (not p.invalidated and not card.archived and not card.deck.archived and card.ready and
+    # Retired Generic snapshots can never be resumed, submitted, retried or graded.
+    return (card.kind == "vocabulary" and not p.invalidated and not card.archived and not card.deck.archived and card.ready and
             card.deck.owner_id == p.user_id and card.source_version == p.source_version and
             card.progress_version == p.progress_version and card.due <= (anchor or timezone.now()) and
-            (card.kind != "vocabulary" or (card.cue_pair_id == p.snapshot.get("pair_id") and card.cue_direction == p.snapshot["direction"])))
+            (card.cue_pair_id == p.snapshot.get("pair_id") and card.cue_direction == p.snapshot["direction"]))
 
 
 def defer(p):
     if not p.invalidated:
-        # A stale tab must not postpone a newer review or a revised source.
+        # A stale tab must not postpone a newer review or a revised source. Retired cards are
+        # never rescheduled; their unfinished attempts simply close unassessed.
         Card.objects.filter(pk=p.card_id, source_version=p.source_version, progress_version=p.progress_version,
-            deck__owner_id=p.user_id, archived=False, deck__archived=False).update(
+            deck__owner_id=p.user_id, archived=False, deck__archived=False, kind="vocabulary").update(
                 deferred_until=timezone.now()+timedelta(minutes=30))
 
 

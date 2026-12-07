@@ -62,7 +62,7 @@ def run(options):
         page.locator("#id_description").fill("Isolated acceptance fixtures; archived after the browser check.")
         page.get_by_role("button",name="Create deck").click()
         deck_url=page.url
-        def add_card(word,explanation="Reschedule specifically to a later time, without cancelling."):
+        def add_card(word,explanation):
             page.goto(deck_url+"new/"); page.locator("#id_word").fill(word)
             page.locator("#id_explanation").fill(explanation)
             page.locator("#id_target_language").select_option("English"); page.locator("#id_native_language").select_option("Chinese")
@@ -71,7 +71,7 @@ def run(options):
             while page.get_by_role("heading",name="Current example pair").count()==0 and time.monotonic()<deadline:
                 page.wait_for_timeout(900); page.reload()
             assert page.get_by_role("heading",name="Current example pair").count()==1,word
-        add_card("postpone")
+        add_card("postpone","Move a planned event to a later time.")
         page.goto(deck_url); page.get_by_role("button",name="Study this deck").click()
         page.wait_for_selector("#review-card")
         prompt=page.locator(".prompt").inner_text(); assert prompt.strip() and "<focus>" not in prompt
@@ -238,7 +238,7 @@ def run(options):
         page.wait_for_timeout(13000)
         page.get_by_role("button",name=re.compile("Speak")).click()
         page.locator("#recording-indicator").filter(has_text=re.compile("^Recording")).wait_for()
-        page.wait_for_timeout(1800)
+        page.wait_for_timeout(14000)  # beyond the 12s budget: an E on a new card schedules ~11 days
         with page.expect_response(lambda response: response.url.endswith(action_url) and response.request.method=="POST") as submission:
             stopped=time.monotonic(); page.get_by_role("button",name="Stop & check").click()
         submission_deadline=submission.value.json().get("deadline")
@@ -411,14 +411,14 @@ def run(options):
             page.wait_for_selector("#next-card",timeout=15000)
             assert page.locator(".recall-result h3").inner_text()=="Not assessed"
         review_url=page.url
-        add_card("call off"); page.goto(review_url)
+        add_card("call off","Cancel a planned event."); page.goto(review_url)
         page.locator("#next-card").click(); page.wait_for_selector("#review-card")
         # The previous card is scored/deferred, so the newly added card is next; its cue is one sentence.
         assert page.locator(".prompt [data-selection-region]").count()==1
         page.get_by_role("button",name=re.compile("Skip")).click()
         page.wait_for_selector("#next-card"); assert page.locator(".recall-result h3").inner_text()=="Skipped"
         review_url=page.url
-        add_card("reschedule"); page.goto(review_url)
+        add_card("reschedule","Move a planned event to a later time."); page.goto(review_url)
         page.locator("#next-card").click(); page.wait_for_selector("#front:not([hidden])")
         page.get_by_role("button",name=re.compile("Speak")).click()
         page.locator("#recording-indicator").filter(has_text=re.compile("^Recording")).wait_for()

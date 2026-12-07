@@ -465,6 +465,12 @@ def claim_work():
         # so it is invalidated instead of claimed; only explicit Retry re-enters the queue.
         expire_attempt(job)
         return None
+    if kind == "assessment":
+        from .review import exit_attempt, valid_presentation
+        if not valid_presentation(job.presentation, job.submitted_at):
+            # A retired or superseded presentation must close unassessed instead of reaching the judge.
+            exit_attempt(job)
+            return None
     job.state = "processing"
     fields = ["state"]
     if kind == "generation":

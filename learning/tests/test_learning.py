@@ -25,7 +25,7 @@ from django.db import OperationalError, connection
 from django.urls import reverse
 from django.utils import timezone
 from learning import authoring, providers, review, views, work
-from learning.models import Deck, Card, Presentation, Attempt, ExamplePair, GenerationJob, ScoredReview
+from learning.models import Deck, Card, Presentation, Attempt, ExamplePair, GenerationJob, ScoredReview, LearnerPreferences
 from learning.providers import StageError, PROMPT_VERSIONS
 from learning.rendering import render, recall_budget
 
@@ -107,16 +107,99 @@ class LearningTests(TestCase):
         """ENTRY-CSV-DEDUP / ENTRY-CSV-ROLLBACK: absent valid rows precede an invalid row."""
         content = Path("docs/examples/vocabulary-cards.csv").read_bytes()
         created, skipped = authoring.import_csv(self.deck, "vocabulary", b"\xef\xbb\xbf"+content)
+        jobs = GenerationJob.objects.count()
         self.assertEqual((created, skipped), (3, 0))
         self.assertEqual(authoring.import_csv(self.deck, "vocabulary", content), (0, 3))
+        self.assertEqual(GenerationJob.objects.count(), jobs)  # skipped rows prepare nothing
         independent = Deck.objects.create(owner=self.user, name="Atomic")
         z = ready_card(independent)
-        jobs = GenerationJob.objects.count()
+        rollback_jobs = GenerationJob.objects.count()
         bad = b"word,explanation,native_language,target_language\nnew-a,meaning,Chinese,English\nnew-b,meaning,Spanish,English\nbad,meaning,Spanish,Spanish\n"
         with self.assertRaisesMessage(ValidationError, "record 4"):
             authoring.import_csv(independent, "vocabulary", bad)
         self.assertEqual(list(independent.cards.values_list("pk", flat=True)), [z.pk])
-        self.assertEqual(GenerationJob.objects.count(), jobs)
+        self.assertEqual(GenerationJob.objects.count(), rollback_jobs)
+
+    def legacy_generic(self, **overrides):
+        """A pre-migration Generic row exactly as #43 will inherit it (created outside authoring)."""
+        fields = dict(deck=self.deck, kind="generic", question="Legacy question?", answer="Legacy answer.",
+            word="", explanation="An older style note.", target_language="English", native_language="Chinese",
+            identity=format(next(_fixture_words), "064x"), ready=True, due=timezone.now()-timedelta(hours=1),
+            review_count=3, fsrs={"due": "2026-01-01T00:00:00.000+00:00", "stability": 2.5, "difficulty": 5.0})
+        fields.update(overrides)
+        return Card.objects.create(**fields)
+
+    def retired_presentation(self, card, state=None):
+        presentation = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=card,
+            source_version=card.source_version, progress_version=card.progress_version,
+            snapshot={"kind": "generic", "direction": "generic", "reference": card.answer, "units": 1,
+                      "question_html": "<p>Legacy question?</p>", "reading_count": 15}, budget=12)
+        if state == "submitted":
+            now = timezone.now()
+            Attempt.objects.create(presentation=presentation, action="speak", state="submitted", submitted_at=now,
+                duration=3.0, audio_name="legacy.audio", audio_expires_at=now+timedelta(hours=1),
+                deadline=now+timedelta(seconds=15))
+        return presentation
+
+    def test_retired_generic_questions_never_reenter_practice(self):
+        """Upgrade fence: legacy rows stay unavailable and held legacy questions close unassessed."""
+        legacy = self.legacy_generic()
+        others = [self.legacy_generic(word=f"extra{index}") for index in range(3)]
+        baselines = {card.pk: (card.due, card.deferred_until, card.review_count, card.fsrs) for card in [legacy, *others]}
+        held = self.retired_presentation(legacy, state="submitted")
+        attempt = held.attempt
+        self.assertEqual(list(review.available(self.user, self.deck)), [])
+        self.assertIsNone(review.next_question(self.user, self.deck))
+        attempt.refresh_from_db(); held.refresh_from_db(); legacy.refresh_from_db()
+        self.assertEqual(attempt.state, "closed_unassessed")
+        self.assertTrue(held.invalidated)
+        self.assertEqual((legacy.due, legacy.deferred_until, legacy.review_count, legacy.fsrs), baselines[legacy.pk])
+        self.assertEqual(ScoredReview.objects.count(), 0)
+        # Submit, retry and worker-claim paths fence through the same shared check.
+        stale = self.retired_presentation(others[0])
+        self.assertEqual(review.submit(stale, "speak", 2.0, "more.audio").state, "closed_unassessed")
+        bare = self.retired_presentation(others[1])
+        self.assertIsNone(review.restart(bare))
+        bare.refresh_from_db()
+        self.assertTrue(bare.invalidated)
+        pending = self.retired_presentation(others[2], state="submitted")
+        self.assertIsNone(work.claim_work())
+        pending.attempt.refresh_from_db()
+        self.assertEqual(pending.attempt.state, "closed_unassessed")
+        for card in [legacy, *others]:
+            card.refresh_from_db()
+            self.assertEqual((card.due, card.deferred_until, card.review_count, card.fsrs), baselines[card.pk])
+        self.assertEqual(ScoredReview.objects.count(), 0)
+
+    def test_retired_generic_sources_stay_read_only(self):
+        """Upgrade fence: legacy edits are rejected at the authoring seam before reset or preparation."""
+        legacy = self.legacy_generic()
+        before = (legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs, legacy.identity)
+        with self.assertRaisesMessage(ValidationError, "read-only"):
+            authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": "legacy", "explanation": "Rewritten."}, legacy)
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs, legacy.identity), before)
+        self.assertEqual(GenerationJob.objects.count(), 0)
+        edit_url = reverse("card_edit", args=[self.deck.pk, legacy.pk])
+        self.assertRedirects(self.client.get(edit_url), reverse("card", args=[legacy.pk]))
+        self.client.post(edit_url, {"word": "legacy", "explanation": "Rewritten.",
+            "target_language": "English", "native_language": "Chinese"})
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs), before[:4])
+        self.assertEqual(GenerationJob.objects.count(), 0)
+
+    def test_card_form_languages_prefill_from_preferences_then_card(self):
+        """Saved preferences prefill creation; an edit prefills the card's own languages (review 4)."""
+        LearnerPreferences.objects.create(user=self.user, target_language="Spanish", native_language="Chinese")
+        form = self.client.get(reverse("card_create", args=[self.deck.pk])).context["form"]
+        self.assertEqual((form.initial.get("target_language"), form.initial.get("native_language")), ("Spanish", "Chinese"))
+        self.client.post(reverse("card_create", args=[self.deck.pk]),
+            {"word": "nueva", "explanation": "", "target_language": "Spanish", "native_language": "Chinese"})
+        card = self.deck.cards.get(word="nueva")
+        self.assertEqual((card.target_language, card.native_language), ("Spanish", "Chinese"))
+        LearnerPreferences.objects.filter(user=self.user).update(target_language="English", native_language="Spanish")
+        form = self.client.get(reverse("card_edit", args=[self.deck.pk, card.pk])).context["form"]
+        self.assertEqual((form.initial.get("target_language"), form.initial.get("native_language")), ("Spanish", "Chinese"))
 
     def test_csv_multiline_schema_and_same_language_validation(self):
         csv = b'word,explanation,native_language,target_language\n"Two plus two?","**Bold**\n<u>note</u>",Chinese,English\n'

@@ -346,7 +346,7 @@ class ConcurrencyTests(TransactionTestCase):
         class Handler(BaseHTTPRequestHandler):
             def do_POST(inner):
                 body=json.loads(inner.rfile.read(int(inner.headers["Content-Length"])))
-                requests.append(body); print("REQ@", round(time.monotonic()-started,2) if "started" in dir() else "?", body["messages"][1]["content"][:60] if isinstance(body["messages"][1]["content"],str) else "audio", flush=True)
+                requests.append(body)
                 text=next(part["text"] for part in body["messages"][1]["content"] if part["type"]=="text")
                 inner.send_response(200); inner.send_header("Content-Type","application/json"); inner.end_headers()
                 if "Stall fixture" in text:

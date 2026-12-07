@@ -123,6 +123,9 @@ def save_card(deck, kind, fields, card=None, *, expected_identity=None):
         card = Card.objects.get(pk=card.pk)
         if card.archived:
             raise ValidationError("Restore this card before changing its source.")
+        if card.kind != "vocabulary":
+            # Retired rows keep their source and progress read-only until #43 removes them.
+            raise ValidationError("This retired card is read-only; only Vocabulary cards can edit their source.")
         if card.identity != expected_identity:
             raise ValidationError("This source changed after you opened the form. Reload the page before saving.", code="stale_source")
     data = validate_source(kind, fields)

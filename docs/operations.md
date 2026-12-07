@@ -184,10 +184,10 @@ The current Generator prompt is tracked as `lexical-pair-v7-a`: the original sco
 learner-task context required by the example quality review (Recognition shows only the target sentence;
 Production shows only the native sentence, with the explanation and target counterpart hidden). It is distinct from the
 earlier unpromoted experimental `lexical-pair-v6` and from D2. Audio assessment selects
-`spoken-audio-v6-candidate-1` in `learning/audio_prompts.py`: Recognition and Generic are the evaluated
-`spoken-audio-v5-candidate-1` prompts byte-for-byte, while Production adds accurate letter-by-letter oral
-spelling of the target and has been verified offline only; the live comparison figures below were measured
-against the v5 bundle, not this candidate. The frozen task selects one system prompt; they are never concatenated.
+`spoken-audio-v6-candidate-1` in `learning/audio_prompts.py`: Recognition reuses the evaluated
+`spoken-audio-v5-candidate-1` recognition prompt byte-for-byte, while Production combines it with accurate
+letter-by-letter oral spelling of the target and has been verified offline only; the live comparison figures
+below were measured against the v5 bundle, not this candidate. The frozen task selects one system prompt; they are never concatenated.
 Production accepts the authored target itself or an appropriate form; Recognition accepts conventional
 native-language meanings. Existing A–E mapping, timing and progress rules remain application-owned.
 
@@ -223,7 +223,7 @@ Queued/new executions use settings at dispatch; already dispatched calls retain 
 
 ### Import and daily learning
 
-Create a private deck, then add a Generic/Vocabulary Card or use Import CSV. [Samples and authoring syntax](examples/README.md) describe the exact schemas. Import is limited to 5 MB/10,000 source records and is all-or-nothing on validation failure; duplicates are skipped without overwriting/restoring them. Vocabulary explanations may be omitted; missing definitions, pronunciation and close synonyms prepare before examples. Sources become study-ready only after valid paired examples are saved. Refresh their detail page for preparation status; failures expose Retry. A completed definition survives an example-stage retry. After a Vocabulary card is Ready, its detail page offers **Regenerate examples** to request another pair without editing the source; see [Correcting older Ready examples](#correcting-older-ready-examples).
+Create a private deck, then add a Vocabulary Card or use Import CSV. [Samples and authoring syntax](examples/README.md) describe the exact schemas. Import is limited to 5 MB/10,000 source records and is all-or-nothing on validation failure; duplicates are skipped without overwriting/restoring them. Vocabulary explanations may be omitted; missing definitions, pronunciation and close synonyms prepare before examples. Sources become study-ready only after valid paired examples are saved. Refresh their detail page for preparation status; failures expose Retry. A completed definition survives an example-stage retry. After a Vocabulary card is Ready, its detail page offers **Regenerate examples** to request another pair without editing the source; see [Correcting older Ready examples](#correcting-older-ready-examples).
 
 ### Vocabulary field extraction
 

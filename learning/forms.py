@@ -20,18 +20,13 @@ class DeckForm(forms.ModelForm):
 
 class CardForm(forms.Form):
     word = forms.CharField(required=False, strip=False)
-    explanation = forms.CharField(strip=False, widget=forms.Textarea(attrs={"rows": 5}))
+    explanation = forms.CharField(strip=False, required=False, widget=forms.Textarea(attrs={"rows": 5}),
+        help_text="Optional. Leave blank for an AI-generated learner definition. Missing pronunciation and synonyms are also prepared automatically.")
     target_language = forms.ChoiceField(required=False, choices=[("English", "English"), ("Spanish", "Spanish")])
     native_language = forms.ChoiceField(required=False, choices=[("Chinese", "Chinese"), ("Spanish", "Spanish")])
 
-    def __init__(self, *args, source_identity=None, target_language="", native_language="", **kwargs):
+    def __init__(self, *args, source_identity=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["explanation"].required = False
-        self.fields["explanation"].help_text = "Optional. Leave blank for an AI-generated learner definition. Missing pronunciation and synonyms are also prepared automatically."
-        if target_language:
-            self.fields["target_language"].initial = target_language
-        if native_language:
-            self.fields["native_language"].initial = native_language
         if source_identity is not None:
             self.fields["source_identity"] = forms.CharField(widget=forms.HiddenInput, initial=source_identity,
                                                             required=False, max_length=64)

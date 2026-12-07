@@ -198,6 +198,9 @@ def restore_preparation(cards):
 def card_edit(request, deck_id, card_id=None):
     deck = get_object_or_404(Deck, pk=deck_id, owner=request.user)
     card = get_object_or_404(Card, pk=card_id, deck=deck) if card_id else None
+    if card is not None and card.kind != "vocabulary":
+        # Retired rows are read-only until the schema-removal migration deletes them.
+        return redirect("card", card.pk)
     if card is None:
         preferences = LearnerPreferences.objects.filter(user=request.user).first()
         initial = {"target_language": preferences.target_language, "native_language": preferences.native_language} if preferences else {}

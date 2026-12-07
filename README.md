@@ -1,6 +1,6 @@
 # Vocab-Learn
 
-A browser application for continuous practice through flash cards, spoken answers and spaced repetition. V1 supports authored Generic Cards and Vocabulary Cards with AI-generated Recognition/Production examples.
+A browser application for continuous practice through flash cards, spoken answers and spaced repetition. V1 supports authored Vocabulary Cards with AI-generated Recognition/Production examples.
 
 V1 is implemented and available for user acceptance. The application uses Django 5.2, SQLite, FSRS and a bounded background worker, with independently configured model tasks and MiniMax defaults.
 
