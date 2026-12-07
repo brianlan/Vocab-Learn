@@ -5,19 +5,10 @@
   let current = null;
   let watchdog = 0;
   let attempt = 0;  // bumped by every new click and deliberate stop; stale callbacks bow out
-  let statusElement = null;
-  let statusButton = null;
-
-  function status() {
-    // Polling can replace the review back; resolve the live span on every report.
-    if (statusElement?.isConnected) return statusElement;
-    statusElement = statusButton?.closest("p")?.querySelector("[data-pronunciation-status]")
-      ?? document.querySelector("[data-pronunciation-status]");
-    return statusElement;
-  }
 
   function report(message, diagnostic) {
-    const target = status();
+    // Polling can replace the review back; always write to the live span.
+    const target = document.querySelector("[data-pronunciation-status]");
     if (target) {
       target.textContent = message;
       if (diagnostic) target.setAttribute("data-pronunciation-diagnostic", diagnostic);
@@ -59,9 +50,6 @@
   function play(button) {
     attempt++;
     const mine = attempt;
-    statusButton = button;
-    statusElement = button.closest("p")?.querySelector("[data-pronunciation-status]")
-      ?? document.querySelector("[data-pronunciation-status]");
     if (!speech || !window.SpeechSynthesisUtterance) {
       report("Speech synthesis is not available in this browser.", "speech-api-missing");
       return;
@@ -113,10 +101,9 @@
       clearWatchdog();
     };
     utterance.onerror = event => {
-      if (attempt !== mine) return;
+      if (attempt !== mine) return;  // deliberate stops invalidated this attempt; anything else is real
       current = null;
       clearWatchdog();
-      if (event.error === "canceled" || event.error === "interrupted") return;  // deliberate stop()
       report(`Pronunciation failed (${event.error}).`, `onerror:${event.error} voices:${voices.length}`);
     };
     report("");

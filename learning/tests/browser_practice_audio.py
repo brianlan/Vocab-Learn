@@ -42,9 +42,9 @@ CLIP = clip_bytes()
 
 def back_html(marker="", panel_open=True):
     return ('<section class="recall-result"><span class="eyebrow">YOUR RECALL THIS TIME</span>' + marker + "</section>"
-        '<button type="button" class="button pronunciation-button" aria-label="Play pronunciation"'
+        '<p><button type="button" class="button pronunciation-button" aria-label="Play pronunciation"'
         ' data-pronounce="sentence" data-pronounce-language="English"><span aria-hidden="true">🔊︎</span></button>'
-        '<span class="quiet" role="status" data-pronunciation-status></span>'
+        '<span class="quiet" role="status" data-pronunciation-status></span></p>'
         '<details class="paired-examples"' + (" open" if panel_open else "") + '><summary>Paired examples</summary>'
         '<div class="illustration-inline with-illustration"><div class="illustration-sentences">'
         '<p class="sentence-audio"><span data-selection-region>The sentence.</span>'
@@ -496,9 +496,12 @@ class PracticeAudioBrowserTests(unittest.TestCase):
             const listeners = {{}};
             const synth = Object.assign({{
                 getVoices: () => {{ window.voiceReads++; return voices; }},
-                cancel: () => window.cancels++,
-                speak: utterance => window.spoken.push({{lang: utterance.lang,
-                    voice: utterance.voice ? utterance.voice.name : null}})
+                cancel: () => {{ window.cancels++;
+                    const utterance = window.lastUtterance;
+                    if (utterance?.onerror) utterance.onerror({{type: 'error', error: 'interrupted'}}); }},
+                speak: utterance => {{ window.lastUtterance = utterance;
+                    window.spoken.push({{lang: utterance.lang,
+                        voice: utterance.voice ? utterance.voice.name : null}}) }}
             }}, {synth});
             synth.addEventListener = (name, handler) => {{ (listeners[name] ??= []).push(handler); }};
             window.setVoices = list => {{ voices = list;
@@ -542,9 +545,9 @@ class PracticeAudioBrowserTests(unittest.TestCase):
     def test_underscore_tags_and_local_tiers_prefer_the_exact_locale(self):
         self.page.add_init_script(self.pronunciation_init(""))
         self.reveal_back()
-        self.page.evaluate("window.setVoices([{lang: 'en_US', name: 'device', localService: true},"
-            " {lang: 'en-US', name: 'cloud', localService: false}])")
-        # The underscore-tagged exact locale wins through normalization.
+        # The equally exact cloud voice comes first; only the local preference may pick the device voice.
+        self.page.evaluate("window.setVoices([{lang: 'en-US', name: 'cloud', localService: false},"
+            " {lang: 'en_US', name: 'device', localService: true}])")
         self.page.click("#back [data-pronounce]")
         self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": "device"}])
         # Within the equally local tier the exact locale beats an accent variant.
@@ -567,6 +570,7 @@ class PracticeAudioBrowserTests(unittest.TestCase):
             getVoices: () => [{lang: 'en-US', name: 'device', localService: true}],
             paused: true, resume: () => window.resumed++,
             speak: utterance => { window.speechSynthesis.speaking = true;
+                window.lastUtterance = utterance;
                 window.spoken.push({lang: utterance.lang, voice: utterance.voice.name})} }"""))
         self.reveal_back()
         self.page.click("#back [data-pronounce]")
@@ -604,6 +608,18 @@ class PracticeAudioBrowserTests(unittest.TestCase):
         self.assertEqual(len(self.page.evaluate("window.spoken")), 1)  # the engine is still usable
         self.assertEqual(self.status_text(), "")
 
+    def test_interruption_of_the_current_attempt_is_reported(self):
+        # The engine itself interrupted while this attempt was still current; no module cancel ran.
+        self.page.add_init_script(self.pronunciation_init("""{
+            getVoices: () => [{lang: 'en-US'}],
+            speak: utterance => setTimeout(() => utterance.onerror &&
+                utterance.onerror({type: 'error', error: 'interrupted'}), 300)}"""))
+        self.reveal_back()
+        self.page.click("#back [data-pronounce]")
+        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('interrupted')")
+        self.assertEqual(self.status_text(), "Pronunciation failed (interrupted).")
+        self.assertEqual(self.status_attribute(), "onerror:interrupted voices:1")
+
     def test_failures_follow_a_replacement_of_the_review_back(self):
         self.page.add_init_script(self.pronunciation_init("""{
             getVoices: () => [{lang: 'en-US'}],
@@ -611,9 +627,11 @@ class PracticeAudioBrowserTests(unittest.TestCase):
                 utterance.onerror({type: 'error', error: 'synthesis-failed'}), 400)}"""))
         self.reveal_back()
         self.page.click("#back [data-pronounce]")
-        # Polling replaced the whole back between the click and its delayed failure.
+        # Polling replaced the whole back, old detached paragraph included, between the click
+        # and its delayed failure; the scoped lookup would otherwise find the dead span.
         self.page.evaluate("""() => { document.querySelector('#back').innerHTML =
-            '<span class="quiet" role="status" data-pronunciation-status></span>'; }""")
+            '<p><button type="button" data-pronounce="sentence" data-pronounce-language="English">'
+            + '🔊︎</button><span class="quiet" role="status" data-pronunciation-status></span></p>'; }""")
         self.until("document.querySelector('#back [data-pronunciation-status]')"
             ".textContent.includes('synthesis-failed')")
         self.assertEqual(self.status_text(), "Pronunciation failed (synthesis-failed).")
