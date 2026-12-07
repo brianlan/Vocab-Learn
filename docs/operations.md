@@ -183,12 +183,13 @@ over the unchanged fixed recording.
 The current Generator prompt is tracked as `lexical-pair-v7-a`: the original scope-workflow D plus the
 learner-task context required by the example quality review (Recognition shows only the target sentence;
 Production shows only the native sentence, with the explanation and target counterpart hidden). It is distinct from the
-earlier unpromoted experimental `lexical-pair-v6` and from D2. Audio assessment uses
-`spoken-audio-v6-candidate-1`: the evaluated Production, Recognition and Generic prompts in
-`learning/audio_prompts.py`, with Production additionally accepting accurate letter-by-letter oral
-spelling of the target. The frozen task selects one system prompt; they are never concatenated. Production
-accepts the authored target itself or an appropriate form; Recognition accepts conventional native-language
-meanings. Existing A–E mapping, timing and progress rules remain application-owned.
+earlier unpromoted experimental `lexical-pair-v6` and from D2. Audio assessment selects
+`spoken-audio-v6-candidate-1` in `learning/audio_prompts.py`: Recognition and Generic are the evaluated
+`spoken-audio-v5-candidate-1` prompts byte-for-byte, while Production adds accurate letter-by-letter oral
+spelling of the target and has been verified offline only; the live comparison figures below were measured
+against the v5 bundle, not this candidate. The frozen task selects one system prompt; they are never concatenated.
+Production accepts the authored target itself or an appropriate form; Recognition accepts conventional
+native-language meanings. Existing A–E mapping, timing and progress rules remain application-owned.
 
 The [StepAudio comparison](implementation/stepaudio3-prompt-experiment.md) recorded 25/25 expected primary
 judgments and 15/16 expected control results, with one timeout. Reasoning was present and some feedback described

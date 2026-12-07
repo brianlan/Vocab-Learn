@@ -24,6 +24,8 @@ def run(audio_dir, task="all"):
     postpone=snapshot("vocabulary","recognition","We postponed the meeting from Monday to Friday.","postpone",
         "Reschedule specifically to a later time, without cancelling.","postpone",language="Chinese")
     bank=snapshot("vocabulary","production","我们坐在河岸上。","bank","Land beside a river, not a financial institution.","bank",language="English")
+    lest={**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。",
+          "explanation":"For fear that something might happen."}
     cases=[("GENERIC-MULTI",generic,"call off, feeling unwell",["complete","complete"]),
            ("GENERIC-TARGET-LIVE",generic,"cancel, feeling unwell",["partial","complete"]),
            ("GENERIC-SENTENCE",generic,"I had to call off the meeting because I was feeling unwell.",["complete","complete"]),
@@ -36,8 +38,8 @@ def run(audio_dir, task="all"):
            ("PRODUCTION-SUBSTITUTE",bank,"shore",["partial"]),
            ("PRODUCTION-WRONG-SENSE",bank,"financial institution",["incorrect"]),
            ("PRODUCTION-SPANISH",{**recognition,"direction":"production","question_text":"一个误会打断了谈话。","reference":"malentendido","word":"malentendido","language":"Spanish"},"malentendido",["complete"]),
-           ("PRODUCTION-SPELL-LEST",{**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。","explanation":"For fear that something might happen."},"L-E-S-T",["complete"]),
-           ("PRODUCTION-MISSPELL-LEST",{**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。","explanation":"For fear that something might happen."},"L-E-T",["incorrect"]),
+           ("PRODUCTION-SPELL-LEST",lest,"L-E-S-T",["complete"]),
+           ("PRODUCTION-MISSPELL-LEST",lest,"L-E-T",["incorrect"]),
            ("PRODUCTION-SPELL-SUBSTITUTE",bank,"S-H-O-R-E",["partial"])]
     lexical = [
         ("shrink","The balloon shrank as the air leaked out.","To become smaller in size or amount.","缩小"),

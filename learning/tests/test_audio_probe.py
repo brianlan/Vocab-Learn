@@ -40,6 +40,5 @@ class AudioProbeTests(TestCase):
         names = {row["name"] for row in report["results"]}
         self.assertTrue({"PRODUCTION-SPELL-LEST", "PRODUCTION-MISSPELL-LEST",
                          "PRODUCTION-SPELL-SUBSTITUTE"} <= names)
-        self.assertNotEqual(names, set())  # the audio case list is nonempty
         for row in report["results"]:
             self.assertEqual(row["status"], "missing-audio")  # no provider call without a recording
