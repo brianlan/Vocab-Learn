@@ -33,3 +33,13 @@ class AudioProbeTests(TestCase):
         self.assertEqual(result["expected"], ["incorrect"])
         self.assertEqual(result["profile"]["expected_utterance"], "neurocism")
         self.assertNotIn("transcript", result["profile"])
+
+    def test_oral_spelling_cases_stay_offline_without_wav_fixtures(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = probe_providers.run(None, task="audio")
+        names = {row["name"] for row in report["results"]}
+        self.assertTrue({"PRODUCTION-SPELL-LEST", "PRODUCTION-MISSPELL-LEST",
+                         "PRODUCTION-SPELL-SUBSTITUTE"} <= names)
+        self.assertNotEqual(names, set())  # the audio case list is nonempty
+        for row in report["results"]:
+            self.assertEqual(row["status"], "missing-audio")  # no provider call without a recording

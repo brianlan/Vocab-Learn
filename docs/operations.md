@@ -184,8 +184,9 @@ The current Generator prompt is tracked as `lexical-pair-v7-a`: the original sco
 learner-task context required by the example quality review (Recognition shows only the target sentence;
 Production shows only the native sentence, with the explanation and target counterpart hidden). It is distinct from the
 earlier unpromoted experimental `lexical-pair-v6` and from D2. Audio assessment uses
-`spoken-audio-v5-candidate-1`: the exact evaluated Production, Recognition and Generic prompts in
-`learning/audio_prompts.py`. The frozen task selects one system prompt; they are never concatenated. Production
+`spoken-audio-v6-candidate-1`: the evaluated Production, Recognition and Generic prompts in
+`learning/audio_prompts.py`, with Production additionally accepting accurate letter-by-letter oral
+spelling of the target. The frozen task selects one system prompt; they are never concatenated. Production
 accepts the authored target itself or an appropriate form; Recognition accepts conventional native-language
 meanings. Existing A–E mapping, timing and progress rules remain application-owned.
 

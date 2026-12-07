@@ -35,7 +35,10 @@ def run(audio_dir, task="all"):
            ("PRODUCTION-TARGET",{**bank,"reference":"misunderstanding","word":"misunderstanding","question_text":"一个小小的误会打断了谈话。","explanation":"People understood each other incorrectly."},"misunderstanding",["complete"]),
            ("PRODUCTION-SUBSTITUTE",bank,"shore",["partial"]),
            ("PRODUCTION-WRONG-SENSE",bank,"financial institution",["incorrect"]),
-           ("PRODUCTION-SPANISH",{**recognition,"direction":"production","question_text":"一个误会打断了谈话。","reference":"malentendido","word":"malentendido","language":"Spanish"},"malentendido",["complete"])]
+           ("PRODUCTION-SPANISH",{**recognition,"direction":"production","question_text":"一个误会打断了谈话。","reference":"malentendido","word":"malentendido","language":"Spanish"},"malentendido",["complete"]),
+           ("PRODUCTION-SPELL-LEST",{**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。","explanation":"For fear that something might happen."},"L-E-S-T",["complete"]),
+           ("PRODUCTION-MISSPELL-LEST",{**bank,"reference":"lest","word":"lest","question_text":"他把钥匙收好了，以免它丢了。","explanation":"For fear that something might happen."},"L-E-T",["incorrect"]),
+           ("PRODUCTION-SPELL-SUBSTITUTE",bank,"S-H-O-R-E",["partial"])]
     lexical = [
         ("shrink","The balloon shrank as the air leaked out.","To become smaller in size or amount.","缩小"),
         ("absorb","The sponge absorbs the water.","If something absorbs liquid, it soaks it up and holds it.","吸收"),

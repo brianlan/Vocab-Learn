@@ -172,8 +172,9 @@ class ProviderTests(ProviderBase):
 
     def test_audio_prompts_match_the_live_evaluated_bundle(self):
         # Freeze the evaluated wording independently of task routing and wire-format tests.
-        expected = {'vocabulary_production': '319facb31f4470b1084e89510aaced4bbf322ad961fa5bd1d43dfbd375b659fb', 'vocabulary_recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e', 'generic': 'b42bd98d4566e17f6534ddb1158c09132f9147dccb0852fe40bd7660daf4891d'}
+        expected = {'vocabulary_production': '556be339be66b0f6f514ce85ac40b23e24ef443ed4ef238b0d75ac2cb760fe7f', 'vocabulary_recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e', 'generic': 'b42bd98d4566e17f6534ddb1158c09132f9147dccb0852fe40bd7660daf4891d'}
         self.assertEqual({k:hashlib.sha256(v.encode()).hexdigest() for k,v in PROMPTS.items()},expected)
+        self.assertEqual(p.PROMPT_VERSIONS["AUDIO_ASSESS"], "spoken-audio-v6-candidate-1")
 
     def test_stepaudio_rejects_responses_before_dispatch_and_requires_task_credentials(self):
         with patch.dict(os.environ, {"AUDIO_ASSESS_PROVIDER":"stepfun", "AUDIO_ASSESS_API_KEY":"k"}, clear=True):
