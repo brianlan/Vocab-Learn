@@ -6,11 +6,16 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import TestCase
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import connections, transaction
 from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase as DjangoTestCase
+from django.urls import reverse
 from django.utils import timezone
 from fsrs import Card as MemoryCard, Rating, Scheduler
-from learning.models import Attempt, Card, Deck, Presentation, ScoredReview
+from learning import authoring, review, work
+from learning.models import Attempt, Card, Deck, GenerationJob, Presentation, ScoredReview
+from .test_learning import VOCAB, _fixture_words
 
 
 class ContinuousPracticeMigrationTests(TestCase):
@@ -455,3 +460,113 @@ class AssessmentBudgetMigrationTests(TestCase):
                 del connections[alias]
                 del connections.databases[alias]
                 transaction.set_rollback(True)  # Also undo any accidental writes to the default database.
+
+
+class RetiredGenericUpgradeTests(DjangoTestCase):
+    """Upgrade fences for pre-migration Generic rows on the current schema; #43 deletes those rows
+    and with them these cases. Seeded here because #42 reserves legacy row fixtures for this module."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("legacy-learner", password="test-password")
+        self.deck = Deck.objects.create(owner=self.user, name="Inherited")
+        self.client.force_login(self.user)
+
+    def legacy_generic(self, **overrides):
+        fields = dict(deck=self.deck, kind="generic", question="Legacy question?", answer="Legacy answer.",
+            word="", explanation="An older style note.", target_language="English", native_language="Chinese",
+            identity=format(next(_fixture_words), "064x"), ready=True, due=timezone.now()-timedelta(hours=1),
+            review_count=3, fsrs={"due": "2026-01-01T00:00:00.000+00:00", "stability": 2.5, "difficulty": 5.0})
+        fields.update(overrides)
+        return Card.objects.create(**fields)
+
+    def retired_presentation(self, card, state=None, expired=False):
+        presentation = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=card,
+            source_version=card.source_version, progress_version=card.progress_version,
+            snapshot={"kind": "generic", "direction": "generic", "reference": card.answer, "units": 1,
+                      "explanation": "An older style note.", "question_html": "<p>Legacy question?</p>",
+                      "reading_count": 15}, budget=12)
+        if state == "submitted":
+            now = timezone.now()
+            Attempt.objects.create(presentation=presentation, action="speak", state="submitted", submitted_at=now,
+                duration=3.0, audio_name="legacy.audio", audio_expires_at=now+timedelta(hours=1),
+                deadline=now-timedelta(seconds=1) if expired else now+timedelta(seconds=15))
+        return presentation
+
+    def test_retired_generic_questions_never_reenter_practice(self):
+        """Legacy rows stay unavailable; held legacy questions close unassessed without rescheduling."""
+        legacy = self.legacy_generic()
+        others = [self.legacy_generic(word=f"extra{index}") for index in range(3)]
+        baselines = {card.pk: (card.due, card.deferred_until, card.review_count, card.fsrs) for card in [legacy, *others]}
+        held = self.retired_presentation(legacy, state="submitted")
+        attempt = held.attempt
+        self.assertEqual(list(review.available(self.user, self.deck)), [])
+        self.assertIsNone(review.next_question(self.user, self.deck))
+        attempt.refresh_from_db(); held.refresh_from_db(); legacy.refresh_from_db()
+        self.assertEqual(attempt.state, "closed_unassessed")
+        self.assertTrue(held.invalidated)
+        self.assertEqual((legacy.due, legacy.deferred_until, legacy.review_count, legacy.fsrs), baselines[legacy.pk])
+        self.assertEqual(ScoredReview.objects.count(), 0)
+        # Submit, retry and worker-claim paths fence through the same shared check.
+        stale = self.retired_presentation(others[0])
+        self.assertEqual(review.submit(stale, "speak", 2.0, "more.audio").state, "closed_unassessed")
+        bare = self.retired_presentation(others[1])
+        self.assertIsNone(review.restart(bare))
+        bare.refresh_from_db()
+        self.assertTrue(bare.invalidated)
+        pending = self.retired_presentation(others[2], state="submitted")
+        self.assertIsNone(work.claim_work())
+        pending.attempt.refresh_from_db()
+        self.assertEqual(pending.attempt.state, "closed_unassessed")
+        for card in [legacy, *others]:
+            card.refresh_from_db()
+            self.assertEqual((card.due, card.deferred_until, card.review_count, card.fsrs), baselines[card.pk])
+        self.assertEqual(ScoredReview.objects.count(), 0)
+
+    def test_retired_generic_sources_stay_read_only(self):
+        """Legacy edits are rejected at the authoring seam before reset or preparation."""
+        legacy = self.legacy_generic()
+        before = (legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs, legacy.identity)
+        with self.assertRaisesMessage(ValidationError, "read-only"):
+            authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": "legacy", "explanation": "Rewritten."}, legacy)
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs, legacy.identity), before)
+        self.assertEqual(GenerationJob.objects.count(), 0)
+        edit_url = reverse("card_edit", args=[self.deck.pk, legacy.pk])
+        self.assertRedirects(self.client.get(edit_url), reverse("card", args=[legacy.pk]))
+        self.client.post(edit_url, {"word": "legacy", "explanation": "Rewritten.",
+            "target_language": "English", "native_language": "Chinese"})
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs), before[:4])
+        self.assertEqual(GenerationJob.objects.count(), 0)
+
+    def test_expired_retired_submission_closes_without_retry(self):
+        """Direct status reload of an expired legacy submission closes unassessed; no retry or due time."""
+        legacy = self.legacy_generic()
+        before = (legacy.due, legacy.review_count, legacy.fsrs)
+        presentation = self.retired_presentation(legacy, state="submitted", expired=True)
+        response = self.client.get(reverse("status", args=[presentation.pk]))
+        data = response.json()
+        self.assertEqual(data["state"], "closed_unassessed")
+        self.assertNotIn("Retry same input", data["back_html"])
+        self.assertNotIn("Available again", data["back_html"])
+        self.assertIn("Retired from practice", data["back_html"])
+        presentation.attempt.refresh_from_db()
+        self.assertEqual(presentation.attempt.state, "closed_unassessed")
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.due, legacy.review_count, legacy.fsrs), before)
+        self.assertIsNone(legacy.deferred_until)
+        self.assertEqual(ScoredReview.objects.count(), 0)
+
+    def test_retired_detail_and_deck_rows_are_read_only(self):
+        """The detail page shows a retired notice instead of preparation controls or due times."""
+        legacy = self.legacy_generic()
+        page = self.client.get(reverse("card", args=[legacy.pk])).content.decode()
+        self.assertNotIn("Regenerate examples", page)
+        self.assertNotIn("Current example pair", page)
+        self.assertNotIn("Edit source", page)
+        self.assertNotIn("Next practice", page)
+        self.assertIn("no longer participates in practice", page)
+        self.assertIn("Archive card", page)
+        deck_page = self.client.get(reverse("deck", args=[self.deck.pk])).content.decode()
+        self.assertNotIn("Next due", deck_page)
+        self.assertIn("Retired · open to see history", deck_page)

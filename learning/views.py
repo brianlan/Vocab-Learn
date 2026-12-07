@@ -400,9 +400,12 @@ def illustration_url(pair_id):
 def render_back(request, a, audio, illustration):
     p = a.presentation
     card = Card.objects.get(pk=p.card_id)
+    # Retired cards never practice again; their attempts close without advertising a next review.
+    next_review = ("Retired from practice" if card.kind != "vocabulary" else
+                   review.relative_due(a.next_due or card.available_at) if a.state != "processing" and a.state != "submitted" else "After checking")
     return render_to_string("learning/back.html", {"attempt": a, "p": p, "back": p.snapshot,
         "explanation_html": render(p.snapshot["explanation"]).html, "label": review.LABELS.get(a.grade),
-        "next_review": review.relative_due(a.next_due or card.available_at) if a.state != "processing" and a.state != "submitted" else "After checking",
+        "next_review": next_review,
         "practice_url": practice_url(p.scope_deck_id), "audio": audio, "illustration": illustration,
         "terminal": a.state in review.TERMINAL,
         "can_retry": a.state == "failed" and a.duration is not None and a.error_stage != "timing"}, request=request)

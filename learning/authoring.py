@@ -89,6 +89,8 @@ def duplicate(deck, kind, data):
 
 
 def create_prepared(deck, kind, data):
+    if kind != "vocabulary":
+        raise ValidationError("Only Vocabulary cards are supported.")
     card = Card.objects.create(deck=deck, kind=kind, identity=identity(kind, data), ready=False,
                                **data, **lexical.columns(lexical.parts(data["explanation"])))
     new_generation(card)
@@ -166,6 +168,8 @@ def save_card(deck, kind, fields, card=None, *, expected_identity=None):
 
 
 def read_csv(content, kind):
+    if kind not in SCHEMAS:
+        raise ValidationError("Only Vocabulary cards are supported.")
     if len(content) > 5 * 1024 * 1024:
         raise ValidationError("CSV imports are limited to 5 MB; split this file into smaller batches.")
     try:

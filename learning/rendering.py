@@ -78,12 +78,12 @@ def inline_key(children):
     return result
 
 
-def fingerprint(tokens, answer):
+def fingerprint(tokens):
     semantic = [inline_key(t.children or []) if t.type == "inline" else
                 (t.type, t.tag, t.nesting, t.content, t.info,
                  tuple(sorted(t.attrs.items()))) for t in tokens]
     # The "cloze-v1" tag preserves existing card identity hashes.
-    payload = json.dumps(["cloze-v1", semantic, answer], ensure_ascii=False)
+    payload = json.dumps(["cloze-v1", semantic, ""], ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -96,7 +96,7 @@ class Rendered:
 def render(source):
     md = make_parser()
     tokens = parse(md, source)
-    return Rendered(md.renderer.render(tokens, md.options, {}), fingerprint(tokens, ""))
+    return Rendered(md.renderer.render(tokens, md.options, {}), fingerprint(tokens))
 
 
 def recall_budget(units, question_count, reference):

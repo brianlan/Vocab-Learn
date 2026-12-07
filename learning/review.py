@@ -225,7 +225,7 @@ def grade_units(units, duration, budget):
 
 @transaction.atomic
 def expire_attempt(a):
-    a = Attempt.objects.get(pk=a.pk)
+    a = Attempt.objects.select_related("presentation__card").get(pk=a.pk)
     now = timezone.now()
     if a.state in ("submitted", "processing") and a.deadline:
         # An execution whose deadline exceeds the current budget predates it (legacy or config-shrunk);
@@ -235,6 +235,12 @@ def expire_attempt(a):
             a.deadline = now
             a.save(update_fields=["deadline"])
     if a.state in ("submitted", "processing") and a.deadline <= now:
+        if a.presentation.card.kind != "vocabulary":
+            # A retired question can never be retried or graded; close it unassessed and leave its
+            # schedule and scored history untouched instead of offering a timeout retry.
+            a.state, a.claim, a.retryable = "closed_unassessed", uuid.uuid4(), False
+            a.save(update_fields=["state", "claim", "retryable"])
+            return a
         a.state, a.claim, a.error_stage, a.error = "failed", uuid.uuid4(), "timeout", "Processing expired. Retry this fixed input or continue unassessed."
         a.error_category, a.retryable = "timeout", True
         a.save(update_fields=["state", "claim", "error_stage", "error", "error_category", "retryable"])

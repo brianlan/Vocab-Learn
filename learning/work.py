@@ -452,29 +452,30 @@ def retry_generation(job):
 @transaction.atomic
 def claim_work():
     from .review import expire_attempt
-    now = timezone.now()
-    job = Attempt.objects.filter(state="submitted", deadline__gt=now).order_by("submitted_at").first()
-    kind = "assessment"
-    if not job:
-        job = GenerationJob.objects.filter(state="queued").order_by("requested_at", "pk").first()
-        kind = "generation"
-    if not job:
-        return None
-    if kind == "assessment" and job.deadline > now+timedelta(seconds=settings.ASSESSMENT_TIMEOUT_SECONDS):
-        # Obsolete execution (legacy/config-shrunk): its Stop-anchored budget is unrecoverable,
-        # so it is invalidated instead of claimed; only explicit Retry re-enters the queue.
-        expire_attempt(job)
-        return None
-    if kind == "assessment":
-        from .review import exit_attempt, valid_presentation
-        if not valid_presentation(job.presentation, job.submitted_at):
-            # A retired or superseded presentation must close unassessed instead of reaching the judge.
-            exit_attempt(job)
+    while True:
+        now = timezone.now()
+        job = Attempt.objects.filter(state="submitted", deadline__gt=now).order_by("submitted_at").first()
+        kind = "assessment"
+        if not job:
+            job = GenerationJob.objects.filter(state="queued").order_by("requested_at", "pk").first()
+            kind = "generation"
+        if not job:
             return None
-    job.state = "processing"
-    fields = ["state"]
-    if kind == "generation":
-        job.started_at, job.deadline, job.claim = now, now+timedelta(seconds=settings.GENERATION_TIMEOUT_SECONDS), uuid.uuid4()
-        fields += ["started_at", "deadline", "claim"]
-    job.save(update_fields=fields)
-    return kind, job.pk, job.claim, job.deadline
+        if kind == "assessment" and job.deadline > now+timedelta(seconds=settings.ASSESSMENT_TIMEOUT_SECONDS):
+            # Obsolete execution (legacy/config-shrunk): its Stop-anchored budget is unrecoverable,
+            # so it is invalidated instead of claimed; only explicit Retry re-enters the queue.
+            expire_attempt(job)
+            continue  # the discarded attempt must not hide runnable work from a one-shot run
+        if kind == "assessment":
+            from .review import exit_attempt, valid_presentation
+            if not valid_presentation(job.presentation, job.submitted_at):
+                # A retired or superseded presentation must close unassessed instead of reaching the judge.
+                exit_attempt(job)
+                continue
+        job.state = "processing"
+        fields = ["state"]
+        if kind == "generation":
+            job.started_at, job.deadline, job.claim = now, now+timedelta(seconds=settings.GENERATION_TIMEOUT_SECONDS), uuid.uuid4()
+            fields += ["started_at", "deadline", "claim"]
+        job.save(update_fields=fields)
+        return kind, job.pk, job.claim, job.deadline
