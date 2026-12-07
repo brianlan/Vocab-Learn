@@ -46,7 +46,7 @@ class SpeechTests(TestCase):
         self.output = io.StringIO()
 
     def vocabulary(self, **overrides):
-        return authoring.save_card(self.deck, "vocabulary", {**VOCAB, **overrides})
+        return authoring.save_card(self.deck, {**VOCAB, **overrides})
 
     def ready(self, card):
         job = card.generation_jobs.get(mode="initial")
@@ -154,8 +154,8 @@ class SpeechTests(TestCase):
         self.assertEqual(target.provenance["task"], "SPEECH")
         self.assertEqual(target.provenance["model"], "speech-2.8-turbo")
         self.assertNotIn("key", target.provenance)
-        self.assertEqual(work.available_speech(card.active_pair)["target"].pk, target.pk)
-        self.assertNotIn("native", work.available_speech(card.active_pair))
+        self.assertEqual(work.available_speech(card.active_pair.pk)["target"].pk, target.pk)
+        self.assertNotIn("native", work.available_speech(card.active_pair.pk))
 
     def test_request_body_pins_voice_model_and_encoding(self):
         card = self.ready(self.vocabulary())
@@ -242,7 +242,7 @@ class SpeechTests(TestCase):
         SpeechClip.objects.filter(pk=self.clip(broken, "target").pk).update(
             state="failed", error="boom", error_category="provider", retryable=True)
         foreign_deck = Deck.objects.create(owner=self.other, name="Elsewhere")
-        self.ready(authoring.save_card(foreign_deck, "vocabulary", VOCAB))
+        self.ready(authoring.save_card(foreign_deck, VOCAB))
         call_command("queue_example_speech", self.user.username, dry_run=True, stdout=self.output)
         self.assertIn("missing sides 2, failed sides 1", self.output.getvalue())
         self.assertEqual(SpeechClip.objects.filter(backfill=True).count(), 0)
@@ -342,7 +342,7 @@ class SpeechTests(TestCase):
         work.publish_speech(pk, claim, b"late-audio")  # the budget expired during synthesis
         clip = SpeechClip.objects.get(pk=pk)
         self.assertNotEqual(clip.state, "done")
-        self.assertNotIn("target", work.available_speech(card.active_pair))
+        self.assertNotIn("target", work.available_speech(card.active_pair.pk))
         self.assertFalse((settings.TTS_DIR/f"{pk}.{claim.hex}.mp3").exists())
 
         lost = self.ready(self.vocabulary(word="lost"))
@@ -351,7 +351,7 @@ class SpeechTests(TestCase):
         work.publish_speech(pk, claim, b"orphan-audio")
         clip = SpeechClip.objects.get(pk=pk)
         self.assertNotEqual(clip.state, "done")
-        self.assertFalse(work.available_speech(lost.active_pair))
+        self.assertFalse(work.available_speech(lost.active_pair.pk))
         self.assertFalse((settings.TTS_DIR/f"{pk}.{claim.hex}.mp3").exists())
 
     def test_a_directory_sync_failure_fails_the_side_without_publishing(self):
@@ -367,7 +367,7 @@ class SpeechTests(TestCase):
             target = self.run_speech("target", [minimax_response()])
         self.assertEqual(target.state, "failed")
         self.assertEqual(target.error_category, "worker")
-        self.assertNotIn("target", work.available_speech(card.active_pair))
+        self.assertNotIn("target", work.available_speech(card.active_pair.pk))
         self.assertEqual(len(calls), 2)
 
     # --- Configuration defaults ---------------------------------------------------------------
@@ -416,7 +416,7 @@ class SpeechWorkerTests(TransactionTestCase):
         self.addCleanup(server.shutdown)
         user = get_user_model().objects.create_user("speech-worker")
         deck = Deck.objects.create(owner=user, name="Spoken")
-        card = authoring.save_card(deck, "vocabulary", VOCAB)
+        card = authoring.save_card(deck, VOCAB)
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         work.save_pair(job.pk, job.claim, PAIR, {"model": "test"})
@@ -440,7 +440,7 @@ class SpeechWorkerTests(TransactionTestCase):
     def prepared_card(self, username):
         user = get_user_model().objects.create_user(username)
         deck = Deck.objects.create(owner=user, name="Prepared")
-        card = authoring.save_card(deck, "vocabulary", VOCAB)
+        card = authoring.save_card(deck, VOCAB)
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         work.save_pair(job.pk, job.claim, PAIR, {"model": "test"})
@@ -504,7 +504,7 @@ class SpeechWorkerTests(TransactionTestCase):
         self.assertNotEqual(row.state, "done")
         self.assertFalse(row.file)
         self.assertIsNone(row.completed_at)
-        self.assertFalse(work.available_speech(card.active_pair))
+        self.assertFalse(work.available_speech(card.active_pair.pk))
         self.assertFalse((folder/f"{row.pk}.{claim.hex}.mp3").exists())
 
     def test_speech_storage_faults_never_stop_the_supervisor(self):

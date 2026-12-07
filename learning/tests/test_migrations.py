@@ -6,16 +6,11 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import TestCase
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
 from django.db import connections, transaction
 from django.db.migrations.executor import MigrationExecutor
-from django.test import TestCase as DjangoTestCase
-from django.urls import reverse
 from django.utils import timezone
+from learning.models import Attempt, Card, Deck, Presentation, ScoredReview
 from fsrs import Card as MemoryCard, Rating, Scheduler
-from learning import authoring, review, work
-from learning.models import Attempt, Card, Deck, GenerationJob, Presentation, ScoredReview
-from .test_learning import VOCAB, _fixture_words
 
 
 class ContinuousPracticeMigrationTests(TestCase):
@@ -378,8 +373,7 @@ class AssessmentBudgetMigrationTests(TestCase):
                 # the executor migrates only the alias, and 0012 must not mutate another connection.
                 owner=get_user_model().objects.create_user(username="current-learner-"+uuid.uuid4().hex[:10],password="!")
                 current_deck=Deck.objects.create(owner=owner,name="Current")
-                current_card=Card.objects.create(deck=current_deck,kind="generic",identity="current",
-                    question="Current fixture?",answer="four",explanation="Addition.",ready=True)
+                current_card=Card.objects.create(deck=current_deck,identity="current",explanation="Addition.",ready=True)
                 frozen={"kind":"generic","reference":"four","units":1,"question_text":"Two plus two?",
                     "direction":"generic","explanation":"Addition.","source_version":1}
                 current_p=Presentation.objects.create(user=owner,card=current_card,source_version=1,
@@ -462,141 +456,126 @@ class AssessmentBudgetMigrationTests(TestCase):
                 transaction.set_rollback(True)  # Also undo any accidental writes to the default database.
 
 
-class RetiredGenericUpgradeTests(DjangoTestCase):
-    """Upgrade fences for pre-migration Generic rows on the current schema; #43 deletes those rows
-    and with them these cases. Seeded here because #42 reserves legacy row fixtures for this module."""
+class GenericCleanupMigrationTests(TestCase):
+    def test_0016_deletes_generic_rows_and_files_while_preserving_vocabulary(self):
+        """0016 removes every Generic card, its cascaded history and staged recordings, while
+        Vocabulary cards, pairs, media, identities, schedules and scores survive untouched."""
+        alias = "generic_cleanup_migration_test"
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as audio_folder:
+            config = copy.deepcopy(connections["default"].settings_dict)
+            config["NAME"] = str(Path(folder) / "legacy.sqlite3")
+            connections.databases[alias] = config
+            connection = connections[alias]
+            try:
+                old_target = [("learning", "0015_exampleillustration")]
+                executor = MigrationExecutor(connection); executor.migrate(old_target)
+                old = executor.loader.project_state(old_target).apps
+                user = old.get_model("auth", "User").objects.using(alias).create(username="learner", password="!")
+                deck = old.get_model("learning", "Deck").objects.using(alias).create(owner_id=user.pk, name="Private")
+                archived_deck = old.get_model("learning", "Deck").objects.using(alias).create(owner_id=user.pk, name="Old", archived=True)
+                now = timezone.now()
+                generic = old.get_model("learning", "Card").objects.using(alias).create(deck_id=deck.pk, kind="generic",
+                    question="Two plus two?", answer="four", word="", explanation="Addition.", identity="generic-active", ready=True)
+                old.get_model("learning", "Card").objects.using(alias).create(deck_id=archived_deck.pk, kind="generic",
+                    question="Old prompt?", answer="archived", word="", explanation="History.", identity="generic-archived", ready=True)
+                generic_presentation = old.get_model("learning", "Presentation").objects.using(alias).create(
+                    user_id=user.pk, card_id=generic.pk, source_version=1, progress_version=0,
+                    snapshot={"kind": "generic", "reference": "four"}, budget=12)
+                staged = Path(audio_folder) / "staged.audio"; staged.write_bytes(b"staged recording")
+                # A Generic recording normalized by work.normalize() leaves a companion beside the upload.
+                normalized = Path(audio_folder) / "staged.audio.wav"; normalized.write_bytes(b"normalized pcm")
+                missing_upload = Path(audio_folder) / "already-gone.audio"
+                generic_attempt = old.get_model("learning", "Attempt").objects.using(alias).create(
+                    presentation_id=generic_presentation.pk, action="speak", state="submitted", audio_name="staged.audio",
+                    submitted_at=now, audio_expires_at=now+timedelta(hours=1), deadline=now+timedelta(seconds=15))
+                unfiled = old.get_model("learning", "Presentation").objects.using(alias).create(
+                    user_id=user.pk, card_id=generic.pk, source_version=1, progress_version=0,
+                    snapshot={"kind": "generic"}, budget=12)
+                old.get_model("learning", "Attempt").objects.using(alias).create(
+                    presentation_id=unfiled.pk, action="speak", state="failed", audio_name="already-gone.audio",
+                    submitted_at=now, audio_expires_at=now+timedelta(hours=1))
+                old.get_model("learning", "ScoredReview").objects.using(alias).create(attempt_id=generic_attempt.pk,
+                    card_id=generic.pk, user_id=user.pk, grade="D", reviewed_at=now, next_due=generic.due,
+                    snapshot={"kind": "generic"}, fsrs_log={}, duration=2, budget=12)
+                vocabulary = old.get_model("learning", "Card").objects.using(alias).create(deck_id=deck.pk, kind="vocabulary",
+                    word="absorb", explanation="Take in information.", identity="vocabulary-ready", ready=True,
+                    due=now+timedelta(days=2), fsrs={"stability": 2.5}, review_count=3, progress_version=2)
+                unready = old.get_model("learning", "Card").objects.using(alias).create(deck_id=deck.pk, kind="vocabulary",
+                    word="compute", explanation="Calculate a result.", identity="vocabulary-unready", ready=False)
+                pair = old.get_model("learning", "ExamplePair").objects.using(alias).create(card_id=vocabulary.pk, source_version=1,
+                    target_sentence="We absorb facts.", target_highlight="absorb", target_highlight_start=3,
+                    native_sentence="我们吸收知识。", native_highlight="吸收", native_highlight_start=2)
+                clip = old.get_model("learning", "SpeechClip").objects.using(alias).create(pair_id=pair.pk, side="target",
+                    state="done", file="clip.mp3")
+                illustration = old.get_model("learning", "ExampleIllustration").objects.using(alias).create(
+                    pair_id=pair.pk, state="done", file="image.webp")
+                presentation = old.get_model("learning", "Presentation").objects.using(alias).create(
+                    user_id=user.pk, card_id=vocabulary.pk, source_version=1, progress_version=2,
+                    snapshot={"explanation": "Take in information."}, budget=12)
+                attempt = old.get_model("learning", "Attempt").objects.using(alias).create(
+                    presentation_id=presentation.pk, action="speak", state="assessed", grade="D", transcript="absorb",
+                    audio_name="kept.audio", submitted_at=now, audio_expires_at=now+timedelta(hours=1))
+                kept = Path(audio_folder) / "kept.audio"; kept.write_bytes(b"vocabulary recording")
+                score = old.get_model("learning", "ScoredReview").objects.using(alias).create(attempt_id=attempt.pk,
+                    card_id=vocabulary.pk, user_id=user.pk, grade="D", reviewed_at=now, next_due=vocabulary.due,
+                    snapshot={"explanation": "Take in information."}, fsrs_log={"kept": True}, duration=2, budget=12)
+                before = {name: old.get_model("learning", name).objects.using(alias).values().get(pk=row.pk)
+                          for name, row in [("Card", vocabulary), ("ExamplePair", pair), ("SpeechClip", clip),
+                                            ("ExampleIllustration", illustration), ("Presentation", presentation),
+                                            ("Attempt", attempt), ("ScoredReview", score)]}
+                from django.test import override_settings
+                with override_settings(AUDIO_DIR=Path(audio_folder)):
+                    executor = MigrationExecutor(connection)
+                    target = [("learning", "0016_delete_generic_cards")]
+                    executor.migrate(target)
+                new = executor.loader.project_state(target).apps
+                cards = new.get_model("learning", "Card").objects.using(alias).order_by("pk")
+                self.assertEqual([c["identity"] for c in cards.values()], ["vocabulary-ready", "vocabulary-unready"])
+                for row in cards.values():
+                    self.assertNotIn("kind", row); self.assertNotIn("question", row); self.assertNotIn("answer", row)
+                self.assertFalse(staged.exists())
+                self.assertFalse(normalized.exists())
+                self.assertTrue(kept.exists())
+                # Every preserved row keeps its pre-migration values, and the ready default is tightened.
+                for name, pk in [("Card", vocabulary.pk)] + [(name, row.pk) for name, row in
+                        [("ExamplePair", pair), ("SpeechClip", clip), ("ExampleIllustration", illustration),
+                         ("Presentation", presentation), ("Attempt", attempt), ("ScoredReview", score)]]:
+                    model = new.get_model("learning", name)
+                    after = model.objects.using(alias).values().get(pk=pk)
+                    self.assertEqual({k: v for k, v in after.items() if k in before[name]},
+                                     {k: v for k, v in before[name].items() if k in after}, name)
+                fresh = new.get_model("learning", "Card").objects.using(alias).create(
+                    deck_id=deck.pk, word="later", explanation="Pending details.", identity="fresh-card")
+                self.assertFalse(fresh.ready)
+                with connection.cursor() as cursor:
+                    self.assertEqual(cursor.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertEqual(cursor.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                connection.close()
+                del connections[alias]
+                del connections.databases[alias]
 
-    def setUp(self):
-        self.user = get_user_model().objects.create_user("legacy-learner", password="test-password")
-        self.deck = Deck.objects.create(owner=self.user, name="Inherited")
-        self.client.force_login(self.user)
-
-    def legacy_generic(self, **overrides):
-        fields = dict(deck=self.deck, kind="generic", question="Legacy question?", answer="Legacy answer.",
-            word="", explanation="An older style note.", target_language="English", native_language="Chinese",
-            identity=format(next(_fixture_words), "064x"), ready=True, due=timezone.now()-timedelta(hours=1),
-            review_count=3, fsrs={"due": "2026-01-01T00:00:00.000+00:00", "stability": 2.5, "difficulty": 5.0})
-        fields.update(overrides)
-        return Card.objects.create(**fields)
-
-    def retired_presentation(self, card, state=None, expired=False):
-        presentation = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=card,
-            source_version=card.source_version, progress_version=card.progress_version,
-            snapshot={"kind": "generic", "direction": "generic", "reference": card.answer, "units": 1,
-                      "explanation": "An older style note.", "question_html": "<p>Legacy question?</p>",
-                      "reading_count": 15}, budget=12)
-        if state in ("submitted", "processing"):
-            now = timezone.now()
-            Attempt.objects.create(presentation=presentation, action="speak", state=state, submitted_at=now,
-                duration=3.0, audio_name="legacy.audio", audio_expires_at=now+timedelta(hours=1),
-                deadline=now-timedelta(seconds=1) if expired else now+timedelta(seconds=15))
-        elif state == "failed":
-            # The shape the pre-upgrade expiry wrote: failed, retryable, rotated claim, past deadline.
-            now = timezone.now()
-            Attempt.objects.create(presentation=presentation, action="speak", state="failed", submitted_at=now,
-                duration=3.0, audio_name="legacy.audio", audio_expires_at=now+timedelta(hours=1),
-                deadline=now-timedelta(seconds=1), claim=uuid.uuid4(), retryable=True, error_stage="timeout",
-                error_category="timeout", error="Processing expired. Retry this fixed input or continue unassessed.")
-        return presentation
-
-    def test_retired_generic_questions_never_reenter_practice(self):
-        """Legacy rows stay unavailable; held legacy questions close unassessed without rescheduling."""
-        legacy = self.legacy_generic()
-        others = [self.legacy_generic(word=f"extra{index}") for index in range(3)]
-        baselines = {card.pk: (card.due, card.deferred_until, card.review_count, card.fsrs) for card in [legacy, *others]}
-        held = self.retired_presentation(legacy, state="submitted")
-        attempt = held.attempt
-        self.assertEqual(list(review.available(self.user, self.deck)), [])
-        self.assertIsNone(review.next_question(self.user, self.deck))
-        attempt.refresh_from_db(); held.refresh_from_db(); legacy.refresh_from_db()
-        self.assertEqual(attempt.state, "closed_unassessed")
-        self.assertTrue(held.invalidated)
-        self.assertEqual((legacy.due, legacy.deferred_until, legacy.review_count, legacy.fsrs), baselines[legacy.pk])
-        self.assertEqual(ScoredReview.objects.count(), 0)
-        # Submit, retry and worker-claim paths fence through the same shared check.
-        stale = self.retired_presentation(others[0])
-        self.assertEqual(review.submit(stale, "speak", 2.0, "more.audio").state, "closed_unassessed")
-        bare = self.retired_presentation(others[1])
-        self.assertIsNone(review.restart(bare))
-        bare.refresh_from_db()
-        self.assertTrue(bare.invalidated)
-        pending = self.retired_presentation(others[2], state="submitted")
-        self.assertIsNone(work.claim_work())
-        pending.attempt.refresh_from_db()
-        self.assertEqual(pending.attempt.state, "closed_unassessed")
-        for card in [legacy, *others]:
-            card.refresh_from_db()
-            self.assertEqual((card.due, card.deferred_until, card.review_count, card.fsrs), baselines[card.pk])
-        self.assertEqual(ScoredReview.objects.count(), 0)
-
-    def test_retired_generic_sources_stay_read_only(self):
-        """Legacy edits are rejected at the authoring seam before reset or preparation."""
-        legacy = self.legacy_generic()
-        before = (legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs, legacy.identity)
-        with self.assertRaisesMessage(ValidationError, "read-only"):
-            authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": "legacy", "explanation": "Rewritten."}, legacy)
-        legacy.refresh_from_db()
-        self.assertEqual((legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs, legacy.identity), before)
-        self.assertEqual(GenerationJob.objects.count(), 0)
-        edit_url = reverse("card_edit", args=[self.deck.pk, legacy.pk])
-        self.assertRedirects(self.client.get(edit_url), reverse("card", args=[legacy.pk]))
-        self.client.post(edit_url, {"word": "legacy", "explanation": "Rewritten.",
-            "target_language": "English", "native_language": "Chinese"})
-        legacy.refresh_from_db()
-        self.assertEqual((legacy.source_version, legacy.progress_version, legacy.review_count, legacy.fsrs), before[:4])
-        self.assertEqual(GenerationJob.objects.count(), 0)
-
-    def test_expired_retired_submission_closes_without_retry(self):
-        """Direct status reload of an expired legacy submission closes unassessed; no retry or due time."""
-        legacy = self.legacy_generic()
-        before = (legacy.due, legacy.review_count, legacy.fsrs)
-        presentation = self.retired_presentation(legacy, state="submitted", expired=True)
-        response = self.client.get(reverse("status", args=[presentation.pk]))
-        data = response.json()
-        self.assertEqual(data["state"], "closed_unassessed")
-        self.assertNotIn("Retry same input", data["back_html"])
-        self.assertNotIn("Available again", data["back_html"])
-        self.assertIn("Retired from practice", data["back_html"])
-        presentation.attempt.refresh_from_db()
-        self.assertEqual(presentation.attempt.state, "closed_unassessed")
-        legacy.refresh_from_db()
-        self.assertEqual((legacy.due, legacy.review_count, legacy.fsrs), before)
-        self.assertIsNone(legacy.deferred_until)
-        self.assertEqual(ScoredReview.objects.count(), 0)
-
-    def test_pre_upgrade_failed_retired_submission_closes_without_retry(self):
-        """A submission the old code already marked failed closes unassessed on direct reload;
-        an unexpired processing row stops reporting 'Checking' the same way."""
-        legacy = self.legacy_generic()
-        before = (legacy.due, legacy.review_count, legacy.fsrs)
-        failed_presentation = self.retired_presentation(legacy, state="failed")
-        original_claim = failed_presentation.attempt.claim
-        checking = self.retired_presentation(self.legacy_generic(word="checking"), state="processing")
-        data = self.client.get(reverse("status", args=[failed_presentation.pk])).json()
-        self.assertEqual(data["state"], "closed_unassessed")
-        self.assertNotIn("Retry same input", data["back_html"])
-        self.assertIn("Retired from practice", data["back_html"])
-        failed_presentation.attempt.refresh_from_db()
-        self.assertEqual(failed_presentation.attempt.state, "closed_unassessed")
-        self.assertFalse(failed_presentation.attempt.retryable)
-        self.assertNotEqual(failed_presentation.attempt.claim, original_claim)
-        self.assertEqual(self.client.get(reverse("status", args=[checking.pk])).json()["state"],
-            "closed_unassessed")
-        legacy.refresh_from_db()
-        self.assertEqual((legacy.due, legacy.review_count, legacy.fsrs), before)
-        self.assertIsNone(legacy.deferred_until)
-        self.assertEqual(ScoredReview.objects.count(), 0)
-
-    def test_retired_detail_and_deck_rows_are_read_only(self):
-        """The detail page shows a retired notice instead of preparation controls or due times."""
-        legacy = self.legacy_generic()
-        page = self.client.get(reverse("card", args=[legacy.pk])).content.decode()
-        self.assertNotIn("Regenerate examples", page)
-        self.assertNotIn("Current example pair", page)
-        self.assertNotIn("Edit source", page)
-        self.assertNotIn("Next practice", page)
-        self.assertIn("no longer participates in practice", page)
-        self.assertIn("Archive card", page)
-        deck_page = self.client.get(reverse("deck", args=[self.deck.pk])).content.decode()
-        self.assertNotIn("Next due", deck_page)
-        self.assertIn("Retired · open to see history", deck_page)
+    def test_0016_refuses_to_reverse(self):
+        """Rolling back below 0016 would rebuild the card table with NOT NULL kind columns; the
+        migration declines instead, and documented rollback is the pre-upgrade cold backup."""
+        alias = "generic_cleanup_reverse_test"
+        with tempfile.TemporaryDirectory() as folder:
+            config = copy.deepcopy(connections["default"].settings_dict)
+            config["NAME"] = str(Path(folder) / "legacy.sqlite3")
+            connections.databases[alias] = config
+            connection = connections[alias]
+            try:
+                target = [("learning", "0016_delete_generic_cards")]
+                executor = MigrationExecutor(connection); executor.migrate(target)
+                new = executor.loader.project_state(target).apps
+                learner = new.get_model("auth", "User").objects.using(alias).create(username="reversal", password="!")
+                deck = new.get_model("learning", "Deck").objects.using(alias).create(owner_id=learner.pk, name="Solo")
+                new.get_model("learning", "Card").objects.using(alias).create(
+                    deck_id=deck.pk, word="absorb", explanation="Take in information.", identity="kept")
+                from django.db.migrations.exceptions import IrreversibleError
+                with self.assertRaises(IrreversibleError):
+                    MigrationExecutor(connection).migrate([("learning", "0015_exampleillustration")])
+            finally:
+                connection.close()
+                del connections[alias]
+                del connections.databases[alias]

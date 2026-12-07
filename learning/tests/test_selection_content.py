@@ -31,7 +31,7 @@ class SelectionContentTests(TestCase):
     def vocabulary(self, target, native, direction, *, generated=False):
         deck = Deck.objects.create(owner=self.user, name=f"{target}/{native}/{direction}")
         word = "hiddenreference" if target == "English" else "referenciaoculta"
-        card = authoring.save_card(deck, "vocabulary", {"word": word, "explanation": "Private teaching definition.",
+        card = authoring.save_card(deck, {"word": word, "explanation": "Private teaching definition.",
             "target_language": target, "native_language": native})
         target_sentence = f"A {word} appeared." if target == "English" else f"Una {word} apareció."
         native_sentence, highlight = (("一段可见的提示。", "提示") if native == "Chinese" else
@@ -99,7 +99,7 @@ class SelectionContentTests(TestCase):
     def test_card_content_has_no_invented_language_and_bootstrap_is_safe_text(self):
         name = '</script><img src=x onerror="alert(1)">'
         deck = Deck.objects.create(owner=self.user, name=name)
-        card = authoring.save_card(deck, "vocabulary", {"word": "A **readable** phrase", "explanation": "An authored explanation.",
+        card = authoring.save_card(deck, {"word": "A **readable** phrase", "explanation": "An authored explanation.",
                                                        "target_language": "English", "native_language": "Chinese"})
         response = self.client.get(reverse("card", args=[card.pk]))
         html = response.content.decode()

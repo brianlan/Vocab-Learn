@@ -22,7 +22,7 @@ class Command(BaseCommand):
         # A pair is refresh-eligible when its generator or reviewer prompt version no longer matches; legacy pairs
         # without reviewer provenance were never reviewed and are eligible.
         cards = [card for card in Card.objects.filter(deck__owner=user, deck__archived=False,
-            archived=False, kind="vocabulary", ready=True).select_related("active_pair").order_by("pk")
+            archived=False, ready=True).select_related("active_pair").order_by("pk")
             if card.active_pair and (card.active_pair.provenance.get("prompt_version") != version or
                 card.active_pair.provenance.get("reviewer", {}).get("prompt_version") != review_version)]
         self.stdout.write(f"Examples needing correction: {len(cards)}. Not-ready cards are excluded.")

@@ -59,7 +59,7 @@ class CompletionSourceTests(TestCase):
         url = reverse("card_edit", args=[card.deck_id, card.pk])
         response = self.browser.get(url)
         form = response.context["form"]
-        payload = {name: form[name].value() for name in authoring.SCHEMAS["vocabulary"]}
+        payload = {name: form[name].value() for name in authoring.SOURCE_FIELDS}
         payload.update(explanation=explanation, source_identity=form["source_identity"].value(),
                        csrfmiddlewaretoken=self.browser.cookies["csrftoken"].value)
         self.assertEqual(self.browser.post(url, payload).status_code, 302)
@@ -68,7 +68,7 @@ class CompletionSourceTests(TestCase):
     def historical_card(self, separator, newline, synonyms):
         definition = RIVER.replace("\n", newline)
         generated = {"explanation": definition, "pronunciations": READINGS, "synonyms": synonyms}
-        card, _ = authoring.create_card(self.deck(), "vocabulary", {**LANGUAGES, "word": "bank", "explanation": definition})
+        card, _ = authoring.create_card(self.deck(), {**LANGUAGES, "word": "bank", "explanation": definition})
         def historical_combine(original, additions):
             prefix, body, footer = lexical._composition(original, additions)
             prefix = prefix.removesuffix(":\n\n") + separator
@@ -80,8 +80,8 @@ class CompletionSourceTests(TestCase):
     def legacy(self, original, generated, saved, typed=False):
         deck = self.deck()
         data = {**LANGUAGES, "word": "bank", "explanation": saved}
-        card = Card.objects.create(deck=deck, kind="vocabulary", ready=False,
-                                   identity=authoring.identity("vocabulary", data), **data)
+        card = Card.objects.create(deck=deck, ready=False,
+                                   identity=authoring.identity(data), **data)
         GenerationJob.objects.create(card=card, source_version=1, state="done", provenance={
             "input_explanation": original, "definition_completed": True, "definition": {"fields": generated}})
         if typed:
@@ -100,7 +100,7 @@ class CompletionSourceTests(TestCase):
         for fence, newline, format_first in product(["```", "~~~"], ["\n", "\r\n"], [False, True]):
             with self.subTest(fence=fence, newline=newline, format_first=format_first):
                 original = RIVER.replace("```", fence).replace("\n", newline)
-                card, _ = authoring.create_card(self.deck(), "vocabulary", {**LANGUAGES, "word": "bank", "explanation": original})
+                card, _ = authoring.create_card(self.deck(), {**LANGUAGES, "word": "bank", "explanation": original})
                 initial = {"explanation": original, "pronunciations": READINGS, "synonyms": SYNONYMS}
                 self.prepare(card, initial)
                 self.assertEqual(card.definition, original)
@@ -332,7 +332,7 @@ class CompletionSourceTests(TestCase):
                     card.deck.delete()
 
     def test_new_empty_card_accepts_a_supplied_standalone_synonyms_definition(self):
-        card, _ = authoring.create_card(self.deck(), "vocabulary", {**LANGUAGES, "word": "synonym", "explanation": ""})
+        card, _ = authoring.create_card(self.deck(), {**LANGUAGES, "word": "synonym", "explanation": ""})
         definition = "Synonyms: words with similar meanings."
         self.edit(card, definition)
         self.assertEqual(card.definition, definition)
@@ -391,7 +391,7 @@ class CompletionSourceTests(TestCase):
                     before = {model.__name__: list(model.objects.order_by("pk").values())
                               for model in apps.get_app_config("learning").get_models()}
                     with self.assertRaisesMessage(ValidationError, "Markdown fence"):
-                        authoring.save_card(card.deck, "vocabulary", {**LANGUAGES, "word": card.word, "explanation": changed}, card)
+                        authoring.save_card(card.deck, {**LANGUAGES, "word": card.word, "explanation": changed}, card)
                     after = {model.__name__: list(model.objects.order_by("pk").values())
                              for model in apps.get_app_config("learning").get_models()}
                     self.assertEqual(after, before)
@@ -428,7 +428,7 @@ class CompletionSourceTests(TestCase):
         jobs = list(GenerationJob.objects.values())
         new = card.explanation.replace("ground", "land near the water").replace("riverbank; shore", "riverside")
         with self.assertRaisesMessage(ValidationError, "Markdown fence"):
-            authoring.save_card(card.deck, "vocabulary", {**LANGUAGES, "word": card.word, "explanation": new}, card)
+            authoring.save_card(card.deck, {**LANGUAGES, "word": card.word, "explanation": new}, card)
         self.assertEqual(Card.objects.values().get(pk=card.pk), before)
         self.assertEqual(list(GenerationJob.objects.values()), jobs)
 
@@ -460,32 +460,34 @@ class CompletionRecoveryTests(TransactionTestCase):
 
     def assert_fresh_recovery(self, card):
         def snapshot():
-            # Speech clips and illustrations are regenerable media caches: a schema rollback below
-            # 0013/0015 drops them and the documented backfill re-queues them; durable learning
-            # data must match exactly.
+            # Speech clips and illustrations are regenerable media caches excluded from the durable
+            # contract; durable learning data must match exactly.
             return {model.__name__: list(model.objects.order_by("pk").values())
                     for model in apps.get_app_config("learning").get_models()
                     if model.__name__ not in ("SpeechClip", "ExampleIllustration")}
 
+        expected = lexical.columns(lexical.details(card))
         before = snapshot()
-        target = "0015_exampleillustration"
         with tempfile.TemporaryDirectory() as folder:
             ordinary = Path(folder) / "ordinary.json"
             call_command("vocabulary_fields", "export", str(ordinary), stdout=io.StringIO())
             self.assertEqual(json.loads(ordinary.read_text())["cards"], [])
             try:
-                call_command("migrate", "learning", "0009", verbosity=0, interactive=False)
-                call_command("migrate", "learning", target, verbosity=0, interactive=False)
+                # 0016 is irreversible, so the legacy-upgrade state is emulated at the data level:
+                # the derived structured fields are cleared and the completion workflow must
+                # re-derive them from the source, leaving durable data byte-identical.
+                card.definition, card.pronunciations, card.synonyms = None, [], None
+                card.save(update_fields=["definition", "pronunciations", "synonyms"])
                 path = Path(folder) / "fresh.json"
                 call_command("vocabulary_fields", "export", str(path), stdout=io.StringIO())
                 fields = json.loads(path.read_text())["cards"][0]["fields"]
-                self.assertEqual(fields, lexical.columns(lexical.details(card)))
+                self.assertEqual(fields, expected)
                 call_command("vocabulary_fields", "apply", str(path), stdout=io.StringIO())
                 self.assertEqual(snapshot(), before)
                 call_command("vocabulary_fields", "apply", str(path), stdout=io.StringIO())
                 self.assertEqual(snapshot(), before)
             finally:
-                call_command("migrate", "learning", target, verbosity=0, interactive=False)
+                card.refresh_from_db()
 
     def test_refilled_open_definition_survives_fresh_schema_recovery(self):
         owner = get_user_model().objects.create_user("learner")
@@ -501,7 +503,7 @@ class CompletionRecoveryTests(TransactionTestCase):
                         original = RIVER.replace("\n", newline)
                         source = {**LANGUAGES, "word": "bank", "explanation": original}
                         generated = {"explanation": original, "pronunciations": READINGS, "synonyms": ["no, thank you"]}
-                        card, _ = authoring.create_card(deck, "vocabulary", source)
+                        card, _ = authoring.create_card(deck, source)
                         def historical_combine(original, additions):
                             prefix, body, footer = lexical._composition(original, additions)
                             return (prefix.removesuffix(":\n\n") + separator + body + footer).replace("\r\n", "\n").replace("\n", newline)
@@ -510,9 +512,9 @@ class CompletionRecoveryTests(TransactionTestCase):
                         saved = card.explanation
                         review.submit(review.next_question(owner, deck), "forgot")
                         card.refresh_from_db()
-                        card = authoring.save_card(deck, "vocabulary", {**source, "explanation": saved.replace(original, "", 1)}, card)
+                        card = authoring.save_card(deck, {**source, "explanation": saved.replace(original, "", 1)}, card)
                         definition = content.replace("\n", newline)
-                        card = authoring.save_card(deck, "vocabulary", {**source, "explanation": saved.replace(original, definition, 1)}, card)
+                        card = authoring.save_card(deck, {**source, "explanation": saved.replace(original, definition, 1)}, card)
                         card.refresh_from_db()
                         self.assertEqual(lexical.details(card), {**generated, "explanation": definition})
                         self.prepare(card, generated)
@@ -530,19 +532,19 @@ class CompletionRecoveryTests(TransactionTestCase):
                 with self.subTest(stage=stage):
                     deck = Deck.objects.create(owner=owner, name=stage)
                     source = {**LANGUAGES, "word": "bank", "explanation": RIVER}
-                    card, _ = authoring.create_card(deck, "vocabulary", source)
+                    card, _ = authoring.create_card(deck, source)
                     self.prepare(card, generated)
                     self.assertNotIn("Synonyms:", card.explanation)
                     if stage == "legacy":
                         old_source = {**source, "explanation": PREFIX + RIVER + FOOTER}
                         Card.objects.filter(pk=card.pk).update(explanation=old_source["explanation"],
-                            identity=authoring.identity("vocabulary", old_source))
+                            identity=authoring.identity(old_source))
                         card.refresh_from_db()
                     review.submit(review.next_question(owner, deck), "forgot")
                     card.refresh_from_db()
                     changed = (card.explanation.replace("riverbank; shore", "riverside, shore") if stage == "legacy"
                                else card.explanation.replace("muddy", "grassy"))
-                    authoring.save_card(deck, "vocabulary", {**source, "explanation": changed}, card)
+                    authoring.save_card(deck, {**source, "explanation": changed}, card)
                     card.refresh_from_db()
                     self.assertEqual(card.source_version, 2)
                     if stage != "queued":
@@ -550,7 +552,7 @@ class CompletionRecoveryTests(TransactionTestCase):
                         review.submit(review.next_question(owner, deck), "forgot")
                         card.refresh_from_db()
                     if stage in ["formatted", "legacy"]:
-                        authoring.save_card(deck, "vocabulary", {**source, "explanation": card.explanation.replace("ground", "**ground**")}, card)
+                        authoring.save_card(deck, {**source, "explanation": card.explanation.replace("ground", "**ground**")}, card)
                         card.refresh_from_db()
                     try:
                         self.assert_fresh_recovery(card)
@@ -569,12 +571,12 @@ class CompletionRecoveryTests(TransactionTestCase):
                 with self.subTest(newline=newline):
                     deck = Deck.objects.create(owner=owner, name="Overlapping label")
                     source = {**LANGUAGES, "word": "I'll pass", "explanation": "refusal"}
-                    card, _ = authoring.create_card(deck, "vocabulary", source)
+                    card, _ = authoring.create_card(deck, source)
                     self.prepare(card, generated, pair)
                     review.submit(review.next_question(owner, deck), "forgot")
                     card.refresh_from_db()
                     changed = card.explanation.replace("/aɪl pæs/", "/aɪl pɑs/").replace("\n", newline)
-                    authoring.save_card(deck, "vocabulary", {**source, "explanation": changed}, card)
+                    authoring.save_card(deck, {**source, "explanation": changed}, card)
                     self.prepare(card, generated, pair)
                     self.assertEqual(card.source_version, 2)
                     self.assertEqual(card.synonyms, ["no, thank you"])
@@ -597,12 +599,12 @@ class CompletionRecoveryTests(TransactionTestCase):
                 with self.subTest(newline=newline):
                     deck = Deck.objects.create(owner=owner, name="Empty definition")
                     source = {**LANGUAGES, "word": "bank", "explanation": RIVER}
-                    card, _ = authoring.create_card(deck, "vocabulary", source)
+                    card, _ = authoring.create_card(deck, source)
                     self.prepare(card, generated)
                     review.submit(review.next_question(owner, deck), "forgot")
                     card.refresh_from_db()
                     changed = card.explanation.removesuffix(card.definition).replace("\n", newline)
-                    authoring.save_card(deck, "vocabulary", {**source, "explanation": changed}, card)
+                    authoring.save_card(deck, {**source, "explanation": changed}, card)
                     card.refresh_from_db()
                     self.assertEqual((card.source_version, card.ready), (2, False))
                     self.assertEqual(lexical.details(card), {**generated, "explanation": ""})
@@ -624,7 +626,7 @@ class CompletionRecoveryTests(TransactionTestCase):
                     definition = RIVER.replace("\n", newline)
                     generated = {"explanation": definition, "pronunciations": READINGS, "synonyms": SYNONYMS}
                     source = {**LANGUAGES, "word": "bank", "explanation": definition}
-                    card, _ = authoring.create_card(deck, "vocabulary", source)
+                    card, _ = authoring.create_card(deck, source)
 
                     def historical_combine(original, additions):
                         prefix, body, footer = lexical._composition(original, additions)
@@ -638,7 +640,7 @@ class CompletionRecoveryTests(TransactionTestCase):
                     card.refresh_from_db()
                     cleared = blank.replace("\n", newline)
                     changed = card.explanation.replace(card.definition, cleared, 1)
-                    authoring.save_card(deck, "vocabulary", {**source, "explanation": changed}, card)
+                    authoring.save_card(deck, {**source, "explanation": changed}, card)
                     card.refresh_from_db()
                     self.assertEqual((card.source_version, card.ready), (2, False))
                     self.assertEqual(lexical.details(card), {**generated, "explanation": cleared})

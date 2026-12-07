@@ -28,7 +28,7 @@ class PracticeIllustrationTests(TestCase):
         self.client.force_login(self.user)
 
     def prepared_card(self):
-        card = authoring.save_card(self.deck, "vocabulary", VOCAB)
+        card = authoring.save_card(self.deck, VOCAB)
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         work.save_pair(job.pk, job.claim, PAIR, {"model": "test"})
@@ -153,5 +153,5 @@ class PracticeIllustrationTests(TestCase):
         url = self.publish(card.active_pair)
         self.client.force_login(self.other)
         other_deck = Deck.objects.create(owner=self.other, name="Private")
-        other_card = authoring.save_card(other_deck, "vocabulary", VOCAB)
+        other_card = authoring.save_card(other_deck, VOCAB)
         self.assertNotIn(url, self.client.get(reverse("card", args=[other_card.pk])).content.decode())

@@ -29,7 +29,7 @@ class PracticeAudioTests(TestCase):
         self.client.force_login(self.user)
 
     def prepared_card(self):
-        card = authoring.save_card(self.deck, "vocabulary", VOCAB)
+        card = authoring.save_card(self.deck, VOCAB)
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         work.save_pair(job.pk, job.claim, PAIR, {"model": "test"})

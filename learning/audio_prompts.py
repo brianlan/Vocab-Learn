@@ -54,5 +54,13 @@ For an unassessable recording, return exactly {"unassessable":true}, without uni
 }
 
 
+def assessment_payload(snapshot):
+    # Legacy snapshots retain their original gloss; generated translations are not grading authority.
+    fields = ("direction", "word", "explanation", "question_text",
+              "target_highlight" if snapshot["direction"] == "recognition" else "native_highlight",
+              "target_language", "native_language", "language", "highlight_start")
+    return {key: snapshot[key] for key in fields if key in snapshot}
+
+
 def assessment_prompt(snapshot):
     return PROMPTS["vocabulary_" + snapshot["direction"]]

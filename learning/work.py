@@ -15,6 +15,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 from . import providers, lexical
 from .models import Attempt, Card, ExampleIllustration, ExamplePair, GenerationJob, SpeechClip
+from .audio_prompts import assessment_payload
 from .review import TERMINAL, commit_grade, grade_units, valid_presentation, defer, adopt_corrected_cue
 
 
@@ -123,8 +124,10 @@ def enqueue_speech(pair, *, backfill=False):
         SpeechClip.objects.get_or_create(pair=pair, side=side, defaults={"language": language, "backfill": backfill})
 
 
-def available_speech(pair):
-    return {clip.side: clip for clip in SpeechClip.objects.filter(pair=pair, state="done").exclude(file="")}
+def available_speech(pair_id):
+    """Ready speech clips of one frozen pair whose files still exist on disk."""
+    return {clip.side: clip for clip in SpeechClip.objects.filter(pair_id=pair_id, state="done").exclude(file="")
+            if (settings.TTS_DIR/clip.file).is_file()}
 
 
 def expire_speech():
@@ -269,7 +272,7 @@ def process_assessment(job_id, claim):
     # The provenance transaction may wait on a writer lock and consume real window; re-bound the
     # already-selected profile against the absolute deadline before any inference is dispatched.
     p = replace(p, timeout=min(p.timeout, remaining(a.deadline)))
-    units, provenance = providers.audio_assessment(a.presentation.snapshot, normalized, p)
+    units, provenance = providers.audio_assessment(assessment_payload(a.presentation.snapshot), normalized, p)
     if not save_stage(a.pk, claim, judge_provenance=provenance):
         return
     grade = grade_units(units, a.duration, a.presentation.budget)
@@ -369,7 +372,7 @@ def save_definition(job_id, claim, details, provenance):
         return False
     source = {key: getattr(job.card, key) for key in ["word", "target_language", "native_language"]}
     explanation = lexical.combine(job.card.explanation, provenance.get("fields", {}))
-    key = identity("vocabulary", {**source, "explanation": explanation})
+    key = identity({**source, "explanation": explanation})
     if Card.objects.filter(deck=job.card.deck, identity=key).exclude(pk=job.card_id).exists():
         raise providers.StageError("DEFINITION", "The completed source already exists in this deck. Update this card's intended meaning.", "content")
     Card.objects.filter(pk=job.card_id).update(explanation=explanation, identity=key, **lexical.columns(details))

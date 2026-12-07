@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 from django.views.decorators.http import require_POST, require_GET, require_http_methods
 from . import authoring, illustrations, lexical, review, review_activity, work
 from .forms import DeckForm, CardForm, ImportForm, LearnerPreferencesForm
-from .models import Deck, Card, ExamplePair, Presentation, Attempt, ScoredReview, GenerationJob, LearnerPreferences, SpeechClip
+from .models import Deck, Card, ExamplePair, Presentation, Attempt, ScoredReview, GenerationJob, LearnerPreferences
 from .rendering import render
 
 
@@ -85,13 +85,13 @@ def selection_create(request):
         text = " ".join(data["text"].split())
         if len(text) > 500:
             raise ValidationError("Select an expression of at most 500 characters.")
-        source = authoring.validate_source("vocabulary", {"word": text, "explanation": "",
+        source = authoring.validate_source({"word": text, "explanation": "",
             "target_language": data["target_language"], "native_language": data["native_language"]})
         with transaction.atomic():
             deck = Deck.objects.filter(pk=deck_id, owner=request.user, archived=False).first()
             if not deck:
                 return JsonResponse({"error": "Private active deck not found.", "code": "invalid_deck"}, status=404)
-            card, created = authoring.create_card(deck, "vocabulary", source)
+            card, created = authoring.create_card(deck, source)
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
     return JsonResponse({"created": created, "card_url": reverse("card", args=[card.pk]), "archived": card.archived},
@@ -189,7 +189,7 @@ def deck_archive(request, deck_id):
 
 def restore_preparation(cards):
     with transaction.atomic():
-        for card in cards.filter(kind="vocabulary", ready=False):
+        for card in cards.filter(ready=False):
             if not card.generation_jobs.filter(source_version=card.source_version, state__in=["queued", "processing"]).exists():
                 authoring.new_generation(card)
 
@@ -198,23 +198,20 @@ def restore_preparation(cards):
 def card_edit(request, deck_id, card_id=None):
     deck = get_object_or_404(Deck, pk=deck_id, owner=request.user)
     card = get_object_or_404(Card, pk=card_id, deck=deck) if card_id else None
-    if card is not None and card.kind != "vocabulary":
-        # Retired rows are read-only until the schema-removal migration deletes them.
-        return redirect("card", card.pk)
     if card is None:
         preferences = LearnerPreferences.objects.filter(user=request.user).first()
         initial = {"target_language": preferences.target_language, "native_language": preferences.native_language} if preferences else {}
     else:
-        initial = {k: getattr(card, k) for k in authoring.SCHEMAS["vocabulary"]}
+        initial = {k: getattr(card, k) for k in authoring.SOURCE_FIELDS}
     form = CardForm(request.POST or None, initial=initial, source_identity=card.identity if card else None)
     if request.method == "POST" and form.is_valid():
         try:
             if deck.archived or (card and card.archived):
                 raise ValidationError("Restore the deck/card before editing its source.")
             if card is None:
-                saved, created = authoring.create_card(deck, "vocabulary", form.cleaned_data)
+                saved, created = authoring.create_card(deck, form.cleaned_data)
             else:
-                saved, created = authoring.save_card(deck, "vocabulary", form.cleaned_data, card,
+                saved, created = authoring.save_card(deck, form.cleaned_data, card,
                     expected_identity=form.cleaned_data.get("source_identity")), True
             messages.success(request, "This card already exists in this deck. Its content and progress were kept." if not created else
                              "Card saved." if saved.ready else "Source saved. Vocabulary details and examples are preparing; you can leave this page.")
@@ -241,7 +238,7 @@ def card_view(request, card_id):
     teaching = lexical.details(card)
     return page(request, "learning/card.html", {"card": card, "job": job, "manual": manual, "superseded": superseded, "nav": "decks",
         "card_illustration": illustration_url(card.active_pair_id) if card.active_pair_id else None,
-        "definition_generated": card.kind == "vocabulary" and authoring.definition_generated(card),
+        "definition_generated": authoring.definition_generated(card),
         "teaching": teaching, "explanation_html": render(teaching["explanation"]).html})
 
 
@@ -282,7 +279,7 @@ def csv_import(request, deck_id):
             upload = form.cleaned_data["file"]
             if upload.size > 5*1024*1024:
                 raise ValidationError("CSV imports are limited to 5 MB.")
-            created, skipped = authoring.import_csv(deck, "vocabulary", upload.read())
+            created, skipped = authoring.import_csv(deck, upload.read())
             messages.success(request, f"{created} sources created; {skipped} duplicates skipped. Vocabulary details and examples prepare separately.")
             return redirect("deck", deck.pk)
         except ValidationError as e:
@@ -328,33 +325,28 @@ def legacy_practice(request, legacy_id=None):
     return redirect("dashboard")
 
 
-def practice_audio(request, p, attempt):
+def practice_audio(p, attempt):
     """Playable clip URLs for the current reveal state; empty means no controls.
-    Before a committed action only the front-visible sentence is offered, so a guessed
-    URL or a re-rendered template can never surface the hidden counterpart."""
-    pair_id = p.snapshot.get("pair_id")
-    if p.snapshot.get("kind") != "vocabulary" or not pair_id:
+    Eligibility (front-only before a committed action) is the review module's rule; the view
+    only joins it with the shared on-disk clip lookup and builds the URLs."""
+    allowed = review.visible_sides(p, attempt)
+    if not allowed:
         return {}
-    ready = {clip.side for clip in SpeechClip.objects.filter(pair_id=pair_id, state="done").exclude(file="")
-             if (settings.TTS_DIR/clip.file).is_file()}
-    if attempt is None:
-        ready &= {"target" if p.snapshot.get("direction") == "recognition" else "native"}
+    ready = work.available_speech(review.frozen_pair_id(p))
     return {side: {"side": side, "url": reverse("clip_audio", args=[p.pk, side])}
-            for side in ("target", "native") if side in ready}
+            for side in ("target", "native") if side in ready and side in allowed}
 
 
 @login_required
 @require_GET
 def clip_audio(request, presentation_id, side):
     p = get_object_or_404(Presentation.objects.select_related("card__deck"), pk=presentation_id, user=request.user)
-    visible = "target" if p.snapshot.get("direction") == "recognition" else "native"
     attempt = Attempt.objects.filter(presentation=p).first()
-    if attempt is None and (side != visible or not review.valid_presentation(p)):
+    if side not in review.visible_sides(p, attempt):
         raise Http404("This clip is not available.")
-    if side not in ("target", "native"):
+    if attempt is None and not review.valid_presentation(p):
         raise Http404("This clip is not available.")
-    clip = (SpeechClip.objects.filter(pair_id=p.snapshot.get("pair_id"), side=side, state="done")
-            .exclude(file="").first()) if p.snapshot.get("kind") == "vocabulary" else None
+    clip = work.available_speech(review.frozen_pair_id(p)).get(side)
     if not clip:
         raise Http404("This clip is not available.")
     try:
@@ -387,10 +379,7 @@ def illustration_image(request, pair_id):
 def practice_illustration(p):
     """The frozen pair's ready-image URL for Practice; None renders no disclosure anywhere.
     One shared image serves both sides, so it never exposes a hidden sentence by itself."""
-    pair_id = p.snapshot.get("pair_id")
-    if p.snapshot.get("kind") != "vocabulary" or not pair_id:
-        return None
-    return illustration_url(pair_id)
+    return illustration_url(review.frozen_pair_id(p))
 
 
 def illustration_url(pair_id):
@@ -400,10 +389,9 @@ def illustration_url(pair_id):
 def render_back(request, a, audio, illustration):
     p = a.presentation
     card = Card.objects.get(pk=p.card_id)
-    # Retired cards never practice again; their attempts close without advertising a next review.
-    next_review = ("Retired from practice" if card.kind != "vocabulary" else
-                   review.relative_due(a.next_due or card.available_at) if a.state != "processing" and a.state != "submitted" else "After checking")
-    return render_to_string("learning/back.html", {"attempt": a, "p": p, "back": p.snapshot,
+    next_review = (review.relative_due(a.next_due or card.available_at)
+                   if a.state != "processing" and a.state != "submitted" else "After checking")
+    return render_to_string("learning/back.html", {"attempt": a, "p": p, "back": review.back_context(p),
         "explanation_html": render(p.snapshot["explanation"]).html, "label": review.LABELS.get(a.grade),
         "next_review": next_review,
         "practice_url": practice_url(p.scope_deck_id), "audio": audio, "illustration": illustration,
@@ -421,7 +409,7 @@ def payload(request, a, *, fresh_page=False):
     return {"state": a.state, "transcript": a.transcript, "grade": a.grade, "next_due": a.next_due.isoformat() if a.next_due else None,
         "deadline": a.deadline.isoformat() if a.deadline and a.state in ("submitted", "processing") else None,
         "metrics": counts(request.user, p.scope_deck), "collection": card.collection,
-        "back_html": render_back(request, a, {} if history else practice_audio(request, p, a),
+        "back_html": render_back(request, a, {} if history else practice_audio(p, a),
                                  None if history else practice_illustration(p))}
 
 
@@ -433,15 +421,13 @@ def presentation_view(request, presentation_id):
         messages.info(request, "This question is no longer eligible. Your progress is preserved.")
         return redirect(practice_url(p.scope_deck_id))
     # Only front-safe fields reach the template or client before a committed action.
-    cue_key = "target_language" if p.snapshot["direction"] == "recognition" else "native_language"
-    front = {"question_html": p.snapshot["question_html"], "direction": p.snapshot["direction"],
-             "language": p.snapshot["language"], "cue_language": p.snapshot.get(cue_key, "")}
+    front = review.front_context(p)
     data = payload(request, attempt, fresh_page=True) if attempt else None
     first_display = Presentation.objects.filter(pk=p.pk, clock_claimed=False).update(clock_claimed=True) == 1 if not attempt else False
     if attempt:
         front_audio = None
     else:
-        audio = practice_audio(request, p, None) if review.valid_presentation(p) else {}
+        audio = practice_audio(p, None) if review.valid_presentation(p) else {}
         front_audio = next(iter(audio.values()), None)
     front_illustration = practice_illustration(p) if not attempt else None
     autoplay = LearnerPreferences.objects.filter(user=request.user).values_list("autoplay_enabled", flat=True).first()

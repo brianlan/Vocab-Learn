@@ -25,7 +25,7 @@ class DeckProgressTests(TestCase):
         return make_ready_card(deck or self.deck, word=tag, **overrides)
 
     def vocabulary(self, deck=None, **overrides):
-        return authoring.save_card(deck or self.deck, "vocabulary", {**VOCAB, **overrides})
+        return authoring.save_card(deck or self.deck, {**VOCAB, **overrides})
 
     def ready(self, card):
         job = card.generation_jobs.get(mode="initial")
@@ -45,7 +45,7 @@ class DeckProgressTests(TestCase):
             snapshot["direction"] = direction
         p = Presentation.objects.create(user=user, scope_deck=card.deck, card=card,
             source_version=card.source_version, progress_version=card.progress_version,
-            snapshot={**snapshot, "kind": card.kind}, budget=60)
+            snapshot=snapshot, budget=60)
         a = Attempt.objects.create(presentation=p, action="speak", state="assessed", submitted_at=timezone.now(),
             duration=2, grade=grade, reason="Fixture review.")
         return ScoredReview.objects.create(attempt=a, card=card, user=user, grade=grade, reviewed_at=timezone.now(),
@@ -136,7 +136,7 @@ class DeckProgressTests(TestCase):
     def test_current_source_lifecycle(self):
         card = self.ready_card(tag="lifecycle")
         self.review_of(card, "D")
-        authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": "seven times six",
+        authoring.save_card(self.deck, {**VOCAB, "word": "seven times six",
                                                      "explanation": "A different intended sense."}, card)
         card.refresh_from_db()
         self.assertGreater(card.source_version, 1)
@@ -146,7 +146,7 @@ class DeckProgressTests(TestCase):
         # A presentation-only Markdown change preserves the source version and qualification.
         version_before = card.source_version
         wrapped = f"**{card.explanation}**"
-        authoring.save_card(self.deck, "vocabulary", {**VOCAB, "word": card.word,
+        authoring.save_card(self.deck, {**VOCAB, "word": card.word,
                                                      "explanation": wrapped}, card)
         card.refresh_from_db()
         self.assertEqual(card.explanation, wrapped)

@@ -11,6 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 import httpx
 from learning import providers as p
+from learning.audio_prompts import assessment_payload
 from learning.audio_prompts import PROMPTS
 
 
@@ -191,8 +192,8 @@ class ProviderTests(ProviderBase):
 
     def test_direction_prompts_and_stepaudio_reasoning_is_never_graded_or_returned(self):
         snapshots = [
-            {"kind":"vocabulary","direction":"production","word":"mortal","units":1},
-            {"kind":"vocabulary","direction":"recognition","word":"shrink","units":1},
+            {"direction":"production","word":"mortal","units":1},
+            {"direction":"recognition","word":"shrink","units":1},
         ]
         for snapshot,key in zip(snapshots,["vocabulary_production","vocabulary_recognition"]):
             with self.subTest(key=key):
@@ -201,7 +202,7 @@ class ProviderTests(ProviderBase):
                     "reasoning":"private reasoning: incorrect", "reasoning_content":"private reasoning: incorrect",
                     "content":json.dumps({"units":units})}}]}
                 with patch.object(p,"transcode_mp3",return_value=b"mp3"), patch.object(p,"request",return_value=response) as request:
-                    actual,metadata=p.audio_assessment(snapshot,Path("unused.wav"),self.profile(protocol="stepfun"))
+                    actual,metadata=p.audio_assessment(assessment_payload(snapshot),Path("unused.wav"),self.profile(protocol="stepfun"))
                 request.assert_called_once()
                 body=request.call_args.kwargs["json"]
                 self.assertEqual(body["messages"][0]["content"],PROMPTS[key])
@@ -211,12 +212,12 @@ class ProviderTests(ProviderBase):
                 self.assertNotIn("placeholder-only",str(metadata))
 
     def test_stepaudio_unassessable_and_malformed_answers_fail_once_without_grading_reasoning(self):
-        snapshot={"kind":"vocabulary","direction":"recognition","word":"call off","units":1}
+        snapshot={"direction":"recognition","word":"call off","units":1}
         for content in [json.dumps({"unassessable":True}), "", json.dumps({"units":[{"id":2,"outcome":"complete","reason":"Matches."}]})]:
             response={"choices":[{"finish_reason":"stop","message":{
                 "content":content,"reasoning_content":json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]}
             with patch.object(p,"transcode_mp3",return_value=b"mp3"), patch.object(p,"request",return_value=response) as request:
-                with self.assertRaises(p.StageError): p.audio_assessment(snapshot,Path("unused.wav"),self.profile(protocol="stepfun"))
+                with self.assertRaises(p.StageError): p.audio_assessment(assessment_payload(snapshot),Path("unused.wav"),self.profile(protocol="stepfun"))
             request.assert_called_once()
 
     def test_audio_request_dialects_send_evaluated_provider_settings(self):
@@ -225,7 +226,7 @@ class ProviderTests(ProviderBase):
             seen.append(json.loads(request.content))
             return httpx.Response(200,json={"choices":[{"finish_reason":"stop","message":{"content":
                 json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]})
-        snapshots = {"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
+        snapshots = {"direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -237,7 +238,7 @@ class ProviderTests(ProviderBase):
                 with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":provider,"AUDIO_ASSESS_API_KEY":"k",
                         "AUDIO_ASSESS_API_MODE":"chat_completions"},clear=True):
                     with self.transport(handler):
-                        units,metadata=p.audio_assessment(snapshots,path)
+                        units,metadata=p.audio_assessment(assessment_payload(snapshots),path)
                 self.assertEqual(len(seen),1)
                 self.assertEqual(units[0]["outcome"],"complete")
                 self.assertEqual(metadata["prompt_version"],p.PROMPT_VERSIONS["AUDIO_ASSESS"])
@@ -282,7 +283,7 @@ class ProviderTests(ProviderBase):
                 {"type":"reasoning","summary":[{"type":"summary_text","text":"Private reasoning text"}]},
                 {"type":"message","role":"assistant","status":"completed",
                  "content":[{"type":"output_text","text":json.dumps(answer)}]}]})
-        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
+        snapshots={"direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -294,7 +295,7 @@ class ProviderTests(ProviderBase):
                 with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":provider,"AUDIO_ASSESS_API_KEY":"secret-key",
                         "AUDIO_ASSESS_API_MODE":"responses"},clear=True):
                     with self.transport(handler):
-                        units,metadata=p.audio_assessment(snapshots,path)
+                        units,metadata=p.audio_assessment(assessment_payload(snapshots),path)
                 # The same validated contract is satisfied through one Responses request per execution.
                 self.assertEqual(units[0]["outcome"],"complete")
                 self.assertEqual(metadata["api_mode"],"responses")
@@ -380,7 +381,7 @@ class ProviderTests(ProviderBase):
         def message(text,extra=None):
             content=[{"type":"output_text","text":text}]+(extra or [])
             return {"type":"message","role":"assistant","status":"completed","content":content}
-        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
+        snapshots={"direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -400,7 +401,7 @@ class ProviderTests(ProviderBase):
                 with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":"qwen","AUDIO_ASSESS_API_KEY":"k",
                         "AUDIO_ASSESS_API_MODE":"responses"},clear=True):
                     with self.transport(handler):
-                        with self.assertRaises(p.StageError) as error: p.audio_assessment(snapshots,path)
+                        with self.assertRaises(p.StageError) as error: p.audio_assessment(assessment_payload(snapshots),path)
                 self.assertEqual(len(seen),1)  # the Responses request was dispatched before validation
                 self.assertEqual(error.exception.stage,"AUDIO_ASSESS")
                 if name=="missing-units":
@@ -416,7 +417,7 @@ class ProviderTests(ProviderBase):
             seen.append(json.loads(request.content))
             return httpx.Response(200,json={"choices":[{"finish_reason":"stop","message":{"content":
                 json.dumps({"units":[{"id":1,"outcome":"complete","reason":"Matches."}]})}}]})
-        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
+        snapshots={"direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"answer.wav"
             with wave.open(str(path),"wb") as fixture:
@@ -426,7 +427,7 @@ class ProviderTests(ProviderBase):
             with patch.dict(os.environ,{"AUDIO_ASSESS_PROVIDER":"qwen","AUDIO_ASSESS_API_KEY":"k",
                     "AUDIO_ASSESS_API_MODE":"chat_completions"},clear=True):
                 with self.transport(handler):
-                    p.audio_assessment(snapshots,path)
+                    p.audio_assessment(assessment_payload(snapshots),path)
             sent=seen[0]["messages"][1]["content"][1]["input_audio"]["data"].removeprefix("data:audio/mpeg;base64,")
             self.assertNotEqual(base64.b64decode(sent),b"truncated-leftover-bytes")
             with tempfile.NamedTemporaryFile(suffix=".mp3") as check:
@@ -466,7 +467,7 @@ class ProviderTests(ProviderBase):
         def handler(request):
             requests.append(request)
             return httpx.Response(200,json={"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]})
-        snapshots={"kind":"vocabulary","direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
+        snapshots={"direction":"production","word":"four","units":1,"question_text":"What is two plus two?","native_highlight":"two plus two","target_language":"English","native_language":"Chinese","language":"English"}
         def slow_transcode(path,budget):
             time.sleep(0.6)  # the encoding alone exceeds the whole remaining budget
             return b"encoded-audio"
@@ -478,7 +479,7 @@ class ProviderTests(ProviderBase):
                 with patch("learning.providers.transcode_mp3",side_effect=slow_transcode):
                     with self.transport(handler):
                         with self.assertRaises(p.StageError) as error:
-                            p.audio_assessment(snapshots,path,profile)
+                            p.audio_assessment(assessment_payload(snapshots),path,profile)
             self.assertEqual(error.exception.category,"timeout")
             self.assertEqual(requests,[])  # zero model requests for the exhausted execution
 
@@ -521,7 +522,7 @@ class ProviderTests(ProviderBase):
         self.assertEqual(result[1]["outcome"],"incorrect")
 
     def test_audio_assessment_uses_authored_meaning_and_only_visible_context(self):
-        legacy = {"kind":"vocabulary", "direction":"recognition", "word":"absorb",
+        legacy = {"direction":"recognition", "word":"absorb",
             "explanation":"Soak up liquid and hold it.", "question_text":"The sponge absorbs the water.",
             "target_highlight":"absorbs", "native_sentence":"海绵把水吸进去并留住了。",
             "native_highlight":"把水吸进去并留住了", "reference":"海绵把水吸进去并留在里面。",
@@ -530,7 +531,7 @@ class ProviderTests(ProviderBase):
         with tempfile.TemporaryDirectory() as folder:
             recording=Path(folder)/"answer.wav"; recording.write_bytes(b"RIFF")
             with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
-                units,metadata=p.audio_assessment(legacy,recording,self.profile("AUDIO_ASSESS","qwen"))
+                units,metadata=p.audio_assessment(assessment_payload(legacy),recording,self.profile("AUDIO_ASSESS","qwen"))
             payload=chat.call_args.args[2]
             self.assertEqual(units[0]["outcome"],"complete")
             self.assertEqual(payload["explanation"],legacy["explanation"])
@@ -540,13 +541,12 @@ class ProviderTests(ProviderBase):
                 self.assertNotIn(hidden,payload)
             self.assertEqual(metadata["prompt_version"],p.PROMPT_VERSIONS["AUDIO_ASSESS"])
             with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
-                p.audio_assessment({**legacy,"highlight_start":11},recording,self.profile("AUDIO_ASSESS","qwen"))
+                p.audio_assessment(assessment_payload({**legacy, "highlight_start": 11}),recording,self.profile("AUDIO_ASSESS","qwen"))
             self.assertEqual(chat.call_args.args[2]["highlight_start"],11)
-            # The retired Generic fallback never returns an unfiltered snapshot: internal
-            # grading fields cannot leak into the provider payload for any snapshot shape.
-            legacy_snapshot={"kind":"generic","direction":"generic","reference":"call off","units":1,
+            # Internal grading fields cannot leak into the provider payload for any snapshot shape.
+            legacy_snapshot={"direction":"generic","reference":"call off","units":1,
                              "question_html":"<p>[1]</p>","source_version":7}
-            self.assertEqual(p.assessment_task(legacy_snapshot),{"kind":"generic","direction":"generic"})
+            self.assertEqual(assessment_payload(legacy_snapshot),{"direction":"generic"})
 
     def test_invalid_pair_shape_highlights_and_answer_leak(self):
         valid={"target_sentence":"A <focus>bank</focus> is nearby.","native_sentence":"<focus>银行</focus>就在附近。"}

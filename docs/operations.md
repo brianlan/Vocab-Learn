@@ -61,6 +61,13 @@ their own Settings save creates the row. Cards, schedules, examples, jobs and fr
 development change until an explicit production release; use the ordinary live-database upgrade procedure, never a
 development database replacement.
 
+Migration `0016_delete_generic_cards` permanently deletes every remaining legacy Generic card with its cascaded
+presentations, attempts, scored reviews, generation jobs and staged recordings (uploads plus normalized companions),
+then removes the retired `kind`/`question`/`answer` columns and tightens the `ready` default. Vocabulary cards, example
+pairs, media, identities, schedules and scored history are preserved byte-identically. Take a cold backup and retain its
+exact image before upgrading; the deletion is irreversible — Django rejects `migrate learning 0015` with
+`IrreversibleError` — so roll back only with the matching pre-upgrade backup and image.
+
 ## Docker Compose and private LAN HTTPS
 
 ```sh

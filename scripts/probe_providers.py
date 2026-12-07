@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from learning.providers import audio_assessment, generate, StageError
+from learning.audio_prompts import assessment_payload
 
 
 def snapshot(kind, direction, question, reference, explanation="", word="", units=1, language=""):
@@ -109,7 +110,7 @@ def run(audio_dir, task="all"):
                 "expected_utterance":expected_utterance,"result":None,"profile":None})
             print(name,"missing-audio",flush=True); continue
         def probe(context=context,audio_path=audio_path):
-            units,profile=audio_assessment(context,audio_path)
+            units,profile=audio_assessment(assessment_payload(context),audio_path)
             return units,{**profile,"expected_utterance":expected_utterance}
         check(name,probe,expected)
     for target,native,word in ([("English","Chinese","misunderstanding"),("English","Spanish","misunderstanding"),("Spanish","Chinese","malentendido")] if task in ["all", "generator"] else []):

@@ -137,7 +137,7 @@ class VocabularyCreationTests(TestCase):
         return self.client.post(url or self.url, data=json.dumps(data), content_type="application/json", **self.headers, **kwargs)
 
     def claimed(self, source=None):
-        card, created = authoring.create_card(self.deck, "vocabulary", source or SOURCE)
+        card, created = authoring.create_card(self.deck, source or SOURCE)
         self.assertTrue(created)
         _, job_id, claim, _ = work.claim_work()
         return card, GenerationJob.objects.get(pk=job_id), claim
@@ -158,7 +158,7 @@ class VocabularyCreationTests(TestCase):
         response = client.get(reverse("card_edit", args=[card.deck_id, card.pk]))
         self.assertEqual(response.status_code, 200)
         form = response.context["form"]
-        fields = {name: form[name].value() for name in authoring.SCHEMAS[card.kind]}
+        fields = {name: form[name].value() for name in authoring.SOURCE_FIELDS}
         fields["source_identity"] = form["source_identity"].value() if "source_identity" in form.fields else card.identity
         return fields
 
@@ -193,7 +193,7 @@ class VocabularyCreationTests(TestCase):
         self.complete(card, job, claim)
         before = Card.objects.values().get(pk=card.pk)
         with self.assertRaisesMessage(ValidationError, "Reload the page"):
-            authoring.save_card(self.deck, "vocabulary", SOURCE, stale)
+            authoring.save_card(self.deck, SOURCE, stale)
         self.assertEqual(Card.objects.values().get(pk=card.pk), before)
 
     def test_fresh_edit_can_deliberately_clear_a_completed_explanation(self):
@@ -291,11 +291,11 @@ class VocabularyCreationTests(TestCase):
 
     def test_optional_csv_schema_is_atomic_and_repeated_import_does_not_enqueue(self):
         content = b"word,target_language,native_language\nabsorb,English,Chinese\nabsorb,English,Chinese\n"
-        self.assertEqual(authoring.import_csv(self.deck, "vocabulary", content), (1, 1))
-        self.assertEqual(authoring.import_csv(self.deck, "vocabulary", content), (0, 2))
+        self.assertEqual(authoring.import_csv(self.deck, content), (1, 1))
+        self.assertEqual(authoring.import_csv(self.deck, content), (0, 2))
         bad = b"word,target_language,native_language\nnew,English,Chinese\ninvalid,Spanish,Spanish\n"
         with self.assertRaisesMessage(ValidationError, "record 3"):
-            authoring.import_csv(self.deck, "vocabulary", bad)
+            authoring.import_csv(self.deck, bad)
         self.assertEqual(Card.objects.count(), 1)
         self.assertEqual(GenerationJob.objects.count(), 1)
 
@@ -329,7 +329,7 @@ class VocabularyCreationTests(TestCase):
         self.assertEqual(job.provenance["reviewer"]["verdict"], "accept")
         self.assertEqual(job.provenance["reviewer"]["prompt_version"], providers.PROMPT_VERSIONS["EXAMPLE_REVIEWER"])
         self.assertEqual(job.result.provenance["reviewer"]["verdict"], "accept")
-        self.assertEqual(authoring.create_card(self.deck, "vocabulary", source), (card, False))
+        self.assertEqual(authoring.create_card(self.deck, source), (card, False))
         self.assertEqual(self.post(SOURCE).json()["id"], card.pk)
         self.assertEqual(GenerationJob.objects.count(), 1)
 
@@ -407,7 +407,7 @@ class VocabularyCreationTests(TestCase):
         pair = providers.validate_pair(PAIR, "absorb", "Chinese")
         def generate(*args, **kwargs):
             card.refresh_from_db()
-            authoring.save_card(self.deck, "vocabulary", {**SOURCE, "explanation": replacement}, card)
+            authoring.save_card(self.deck, {**SOURCE, "explanation": replacement}, card)
             return pair, {"prompt_version": providers.PROMPT_VERSIONS["GENERATOR"],
                           "reviewer": {"prompt_version": providers.PROMPT_VERSIONS["EXAMPLE_REVIEWER"],
                                        "verdict": "accept", "issues": []}}
@@ -423,7 +423,7 @@ class VocabularyCreationTests(TestCase):
         card, job, claim = self.claimed()
         replacement = "/x/: A deliberately chosen meaning. [synonyms: ]"
         def complete(*args):
-            authoring.save_card(self.deck, "vocabulary", {**SOURCE, "explanation": replacement}, card)
+            authoring.save_card(self.deck, {**SOURCE, "explanation": replacement}, card)
             return DETAILS, {"requested_fields": list(DETAILS), "fields": DETAILS}
         with patch("learning.providers.define", side_effect=complete), patch("learning.providers.generate") as generate:
             work.process_generation(job.pk, claim)

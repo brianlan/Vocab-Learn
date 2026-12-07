@@ -27,7 +27,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
         self.client.force_login(self.user)
         self.source_deck = Deck.objects.create(owner=self.user, name="Source content")
         self.destination = Deck.objects.create(owner=self.user, name="Reading")
-        self.source = authoring.save_card(self.source_deck, "vocabulary", {
+        self.source = authoring.save_card(self.source_deck, {
             "word": "A phrase worth keeping",
             # The explanation is the rendered Markdown region the browser test selects.
             "explanation": "  Café’s\n **well-known** phrase!  ",
@@ -173,7 +173,7 @@ class SelectionAddIntegrationTests(StaticLiveServerTestCase):
     def vocabulary(self, target="English", native="Chinese", direction="recognition"):
         deck = Deck.objects.create(owner=self.user, name=f"{target}/{native}/{direction}")
         word = "glimmer" if target == "English" else "destello"
-        card = authoring.save_card(deck, "vocabulary", {"word": word, "explanation": "A faint **light**.",
+        card = authoring.save_card(deck, {"word": word, "explanation": "A faint **light**.",
                                                        "target_language": target, "native_language": native})
         target_sentence = f"A {word} appeared."
         native_sentence, native_highlight = ("出现了一丝微光。", "微光") if native == "Chinese" else ("Apareció un destello.", "destello")

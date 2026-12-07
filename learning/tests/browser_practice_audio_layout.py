@@ -69,7 +69,7 @@ class PracticeAudioLayoutTests(StaticLiveServerTestCase):
 
     def presentation(self, direction):
         deck = Deck.objects.create(owner=self.user, name=f"Layout {direction}")
-        card = authoring.save_card(deck, "vocabulary", {
+        card = authoring.save_card(deck, {
             "word": "glimmer", "explanation": "A faint light.",
             "target_language": "English", "native_language": "Chinese",
         })

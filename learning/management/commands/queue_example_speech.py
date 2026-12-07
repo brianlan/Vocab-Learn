@@ -20,7 +20,7 @@ class Command(BaseCommand):
             user = get_user_model().objects.get(username=options["username"])
         except get_user_model().DoesNotExist:
             raise CommandError("Learner account not found.") from None
-        cards = Card.objects.filter(deck__owner=user, kind="vocabulary", ready=True, archived=False,
+        cards = Card.objects.filter(deck__owner=user, ready=True, archived=False,
             deck__archived=False, active_pair__isnull=False).select_related("active_pair").order_by("pk")
         missing = failed = enqueued = completed = 0
         for card in cards:
