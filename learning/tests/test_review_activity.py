@@ -184,6 +184,65 @@ class ReviewActivityTests(TestCase):
             [("Jan", 1), ("Feb", 5), ("Mar", 9), ("Apr", 14), ("May", 18), ("Jun", 23),
              ("Jul", 27), ("Aug", 31), ("Sep", 36), ("Oct", 40), ("Nov", 44), ("Dec", 49)])
 
+    # --- Streak ---------------------------------------------------------------------------------
+
+    def test_streak_counts_consecutive_days_with_today_or_yesterday_anchor(self):
+        self.assertEqual(self.activity()["streak"], 0)  # an empty history stays at zero
+        self.review(local_midnight(TODAY))
+        self.assertEqual(self.activity()["streak"], 1)  # today active
+        self.review(local_midnight(TODAY))
+        self.assertEqual(self.activity()["streak"], 1)  # multiple reviews on one day count once
+        ScoredReview.objects.all().delete()
+        for offset in (1, 2, 3):  # today still empty; yesterday and two earlier days are active
+            self.review(local_midnight(TODAY - timedelta(days=offset)))
+        self.assertEqual(self.activity()["streak"], 3)  # the ongoing streak ends at yesterday
+        ScoredReview.objects.all().delete()
+        self.review(local_midnight(TODAY - timedelta(days=2)))
+        self.assertEqual(self.activity()["streak"], 0)  # one fully missed day resets the streak
+
+    def test_streak_includes_forgot_excludes_unscored_and_respects_local_midnight(self):
+        evening = timezone.make_aware(datetime.combine(TODAY - timedelta(days=1), time(23, 50)))
+        self.review(evening, grade="A")  # an explicit Forgot keeps its day alive
+        self.review(evening + timedelta(minutes=20))  # 00:10 lands on today: the streak reaches today
+        self.assertEqual(self.activity()["streak"], 2)
+        # Unscored attempts (a skip, a cancel, and a technical unassessed close) land on the empty
+        # day before the run; none of them may start or extend the streak.
+        for action, state in (("skip", "complete"), ("cancel", "cancelled"), ("speak", "closed_unassessed")):
+            p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=self.card,
+                source_version=self.card.source_version, progress_version=self.card.progress_version,
+                snapshot={"explanation": "Fixture."}, budget=60)
+            Attempt.objects.create(presentation=p, action=action, state=state,
+                submitted_at=local_midnight(TODAY - timedelta(days=2)) + timedelta(minutes=5),
+                duration=2, grade="", reason="Not scored.")
+        self.assertEqual(self.activity()["streak"], 2)
+        self.review(local_midnight(TODAY - timedelta(days=2)), user=self.other)
+        self.assertEqual(self.activity()["streak"], 2)  # other learners' reviews are excluded
+        # The learner's own scored review on that day survives archiving its card and deck and a
+        # later source revision, and extends the streak to three.
+        self.review(local_midnight(TODAY - timedelta(days=2)))
+        self.assertEqual(self.activity()["streak"], 3)
+        self.card.source_version += 1
+        self.card.save()
+        authoring.archive_card(self.card, True)
+        self.deck.archived = True
+        self.deck.save()
+        self.assertEqual(self.activity()["streak"], 3)  # retained history keeps counting
+
+    def test_streak_beyond_365_days_counts_past_heatmap_window(self):
+        def fill(days):
+            ScoredReview.objects.all().delete()
+            for offset in range(days):
+                self.review(local_midnight(TODAY - timedelta(days=offset)))
+        fill(400)  # today active: the walk leaves the grid at day 365 and keeps counting exactly
+        self.assertEqual(self.activity()["streak"], 400)
+        ScoredReview.objects.filter(reviewed_at__gte=local_midnight(TODAY)).delete()
+        self.assertEqual(self.activity()["streak"], 399)  # today empty: yesterday anchors, still exact
+        # A gap inside the fallback range stops the walk at the first missing day.
+        gap = local_midnight(TODAY - timedelta(days=370))
+        ScoredReview.objects.filter(reviewed_at__gte=gap, reviewed_at__lt=gap + timedelta(days=1)).delete()
+        self.review(gap, user=self.other)  # another learner's score must not bridge the gap
+        self.assertEqual(self.activity()["streak"], 369)  # 369 exact days, not every earlier active date
+
 
 class ProgressHeatmapTests(TestCase):
     def setUp(self):
@@ -228,6 +287,19 @@ class ProgressHeatmapTests(TestCase):
         second_page = self.context("?window=all&deck=%d&page=2" % self.deck_a.pk)
         self.assertEqual(second_page["activity"]["total"], 27)
         self.assertEqual(len(second_page["page"].object_list), 1)
+
+    def test_progress_renders_streak_copy_and_ignores_filters(self):
+        content = self.progress("?window=all").content.decode()
+        self.assertIn("0 days streak", content)  # always visible, even without any reviews
+        when = timezone.make_aware(datetime.combine(self.today, time(9, 0)))
+        self.review(self.card_a, when)
+        content = self.progress("?window=today&deck=%d" % self.deck_a.pk).content.decode()
+        self.assertIn("1 day streak", content)
+        self.review(self.card_b, when - timedelta(days=1))
+        content = self.progress("?window=all&deck=%d" % self.deck_b.pk).content.decode()
+        self.assertIn("2 days streak", content)  # deck and window filters leave the streak alone
+        content = self.progress("?window=today&deck=%d" % self.deck_b.pk).content.decode()
+        self.assertIn("2 days streak", content)  # today drops yesterday's row; deck_b drops today's
 
     def test_page_renders_heading_scope_and_calendar_cells(self):
         self.review(self.card_a, timezone.make_aware(datetime.combine(self.today, time(9, 0))))
