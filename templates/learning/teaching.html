@@ -4,9 +4,9 @@
   {% for reading in teaching.pronunciations %}
   <p>
     <span class="pronunciation">{{ reading.ipa }}</span>
-    {% if forloop.first and teaching_word and teaching_language %}
+    {% if forloop.first and word_audio_url %}
       <button type="button" class="button pronunciation-button" aria-label="Play pronunciation"
-        data-pronounce="{{ teaching_word }}" data-pronounce-language="{{ teaching_language }}"><span aria-hidden="true">🔊︎</span></button>
+        data-play="word" data-src="{{ word_audio_url }}"><span aria-hidden="true">🔊︎</span></button>
       <span class="quiet" role="status" data-pronunciation-status></span>
     {% endif %}
     {% if reading.variety %}<span class="pill">{{ reading.variety }}</span>{% endif %}

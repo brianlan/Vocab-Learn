@@ -1,5 +1,5 @@
 {% extends 'learning/base.html' %}{% load static %}
-{% block head %}{% if teaching.pronunciations %}<script src="{% static 'pronunciation.js' %}" defer></script>{% endif %}{% endblock %}
+{% block head %}{% if word_audio_url %}<script src="{% static 'pronunciation.js' %}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <a class="breadcrumb" href="{% url 'deck' card.deck_id %}">← {{ card.deck.name }}</a>
 <header class="page-heading compact"><span class="eyebrow">CARD{% if card.archived %} · ARCHIVED{% endif %}</span><h1 data-selection-region data-selection-language="{{ card.target_language }}">{{ card.word }}</h1></header>
@@ -25,9 +25,9 @@
   {% endif %}
 <h2>Word details</h2>
 {% if definition_generated %}<p><span class="pill">AI-generated definition</span></p>{% endif %}
-{% if card.explanation %}{% include 'learning/teaching.html' with teaching_word=card.word teaching_language=card.target_language %}{% else %}<p class="quiet">A learner-friendly definition, pronunciation and close synonyms will appear here.</p>{% endif %}
+{% if card.explanation %}{% include 'learning/teaching.html' with teaching_language=card.target_language %}{% else %}<p class="quiet">A learner-friendly definition, pronunciation and close synonyms will appear here.</p>{% endif %}
 </section><aside>
 <section class="panel"><h2>Learning rhythm</h2><dl><dt>Collection</dt><dd>{{ card.collection }}</dd><dt>Next practice</dt><dd>{{ card.available_at|date:"M j, Y · H:i" }}</dd><dt>Scored reviews on this revision</dt><dd>{{ card.review_count }}</dd>{% if card.collection == 'Forgot' %}<dt>Reinforcement streak</dt><dd>{{ card.streak }} / 3</dd>{% endif %}</dl><p class="quiet small">These are shared card-level progress and scheduling. Feedback grades describe individual attempts.</p></section>
 {% if job %}<section class="panel below"><h3>{% if job.mode == 'rotation' %}Next example pair{% else %}Card preparation{% endif %}</h3><p class="quiet">{% if job.state == 'processing' %}{% if job.provenance.phase == 'definition' %}Completing card details{% else %}Preparing examples{% endif %}{% else %}{{ job.state|capfirst }}{% endif %}</p>{% if job.state == 'queued' %}<p class="quiet small">Waiting for an available worker. Your source is saved; you can leave this page.</p>{% endif %}{% if job.error %}<p role="status">{{ job.error }}</p>{% endif %}{% if job.state == 'failed' and not card.archived and not card.deck.archived %}<form action="{% url 'generation_retry' job.pk %}" method="post">{% csrf_token %}<button class="button">{% if job.retryable %}Retry preparation{% elif job.error_category == 'content' %}Retry after reviewing source{% else %}Retry after settings update{% endif %}</button></form>{% endif %}</section>{% endif %}
 <div class="row wrap below">{% if not card.archived and not card.deck.archived %}<a class="button" href="{% url 'card_edit' card.deck_id card.pk %}">Edit source</a>{% endif %}<form action="{% url 'card_archive' card.pk %}" method="post">{% csrf_token %}<button class="button">{% if card.archived %}Restore card{% else %}Archive card{% endif %}</button></form></div>
-</aside></div>{% endblock %}
+</aside></div>{% if word_audio_url %}<audio id="clip-player" preload="none"></audio>{% endif %}{% endblock %}

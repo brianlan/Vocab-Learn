@@ -84,6 +84,17 @@ def frozen_pair_id(p):
     return p.snapshot.get("pair_id")
 
 
+def frozen_word(p: Presentation) -> tuple[str, str] | None:
+    """The word pronunciation key frozen into the question, absent on legacy snapshots."""
+    snapshot = p.snapshot
+    word, language = snapshot.get("word"), snapshot.get("target_language")
+    return (word, language) if snapshot.get("pronunciations") and word and language else None
+
+
+def word_visible(p: Presentation, attempt: Attempt | None = None) -> bool:
+    return attempt is not None and frozen_word(p) is not None
+
+
 def visible_sides(p, attempt=None):
     """Clip sides the current reveal state may expose. Before a committed action only the
     front-visible sentence is offered, so a guessed URL or a stale render can never surface

@@ -13,8 +13,15 @@
   const started = performance.now();
   let lastPayload = "", busy = false;
   const player = $("#clip-player");
-  let clipRequested = false;
+  let clipRequested = false, clipAttempt = 0, activeClip = null;
   const tell = message => { $("#technical-message").textContent = message; $("#technical-message").hidden = !message; };
+  function pronunciationFailure(mine) {
+    if (activeClip?.attempt !== mine || !activeClip.word) return;
+    activeClip = null;
+    const status = $("[data-pronunciation-status]");
+    if (status) status.textContent = "Pronunciation failed to play.";
+  }
+  player?.addEventListener("error", () => pronunciationFailure(clipAttempt));
   const elapsed = () => baseElapsed + (performance.now()-started)/1000-excluded-(waitStart === null ? 0 : (performance.now()-waitStart)/1000);
   function saveClock() {
     if (phase !== "question" && phase !== "permission" && phase !== "recording") return;
@@ -38,14 +45,26 @@
   }
   function playClip(button) {
     if (!player) return;
+    const mine = ++clipAttempt;
+    const word = button.dataset.play === "word";
+    activeClip = {attempt: mine, word};
+    if (word) $("[data-pronunciation-status]")?.replaceChildren();
     clipRequested = true;
     if (player.dataset.src !== button.dataset.src) { player.dataset.src = button.dataset.src; player.src = button.dataset.src; }
+    else if (player.error) player.load();
     try { player.currentTime = 0; } catch (_) { /* A loading source starts from its beginning anyway. */ }
-    const request = player.play();
+    let request;
+    try { request = player.play(); }
+    catch (error) { if (word && error.name !== "AbortError") pronunciationFailure(mine); return; }
     // Cancelled starts stay silent, but an older promise must not pause a newer permitted Play.
-    if (request) request.then(() => { if (!clipRequested) player.pause(); }).catch(() => { /* Blocked or interrupted: Play stays available. */ });
+    if (request) request.then(() => { if (!clipRequested) player.pause(); }).catch(error => {
+      if (mine !== clipAttempt || !clipRequested || error.name === "AbortError") return;
+      pronunciationFailure(mine);  // Blocked sentence autoplay remains silent.
+    });
   }
   function stopClip() {
+    clipAttempt++;
+    activeClip = null;
     clipRequested = false;
     if (player && !player.paused) player.pause();
   }
@@ -215,7 +234,7 @@
   function startPolling() { if (!polling) polling = setInterval(check, 1200); }
   $("#clock-recovery form").addEventListener("submit", stopClip);
   card.addEventListener("click", async event => {
-    if (event.target.closest("#next-card, [data-pronounce]")) { stopClip(); return; }
+    if (event.target.closest("#next-card")) { stopClip(); return; }
     // Show and Hide stay separate from playback and review actions: neither pauses the clip.
     const illustrationToggle = event.target.closest("[data-illustration-toggle]");
     if (illustrationToggle) { toggleIllustration(illustrationToggle.closest("[data-illustration]")); return; }

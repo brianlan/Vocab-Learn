@@ -7,10 +7,10 @@ import tempfile
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.management import call_command, CommandError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
-from learning import api, authoring, lexical, providers, review, work
-from learning.models import Card, Deck, ExamplePair, GenerationJob, Presentation, Attempt, ScoredReview
+from learning import api, authoring, lexical, providers, review, speech, work
+from learning.models import Card, Deck, ExamplePair, GenerationJob, Presentation, Attempt, ScoredReview, WordSpeech
 from learning.rendering import render
 
 
@@ -234,14 +234,20 @@ class CardFieldsTests(TestCase):
         self.export(); self.apply()
         card.refresh_from_db()
         self.client.force_login(self.user)
-        detail = self.client.get(reverse("card", args=[card.pk]))
-        self.assertContains(detail, "<h2>Word details</h2>", html=True)
+        speech.enqueue_word(card.word, card.target_language)
+        row = WordSpeech.objects.get(word=card.word, language=card.target_language)
+        WordSpeech.objects.filter(pk=row.pk).update(state="done", file="absorb.mp3")
+        (Path(self.folder.name)/"absorb.mp3").write_bytes(b"word-audio")
+        with override_settings(TTS_DIR=Path(self.folder.name)):
+            detail = self.client.get(reverse("card", args=[card.pk]))
+            self.assertContains(detail, "<h2>Word details</h2>", html=True)
         held = review.next_question(self.user, self.deck)
-        self.assertNotContains(self.client.get(reverse("presentation", args=[held.pk])), "data-pronounce=")
+        self.assertNotContains(self.client.get(reverse("presentation", args=[held.pk])), 'data-play="word"')
         review.submit(held, "skip")
         frozen = held.snapshot.copy()
         Card.objects.filter(pk=card.pk).update(word="different expression", target_language="Spanish")
-        back = self.client.get(reverse("status", args=[held.pk])).json()["back_html"]
+        with override_settings(TTS_DIR=Path(self.folder.name)):
+            back = self.client.get(reverse("status", args=[held.pk])).json()["back_html"]
         for page, html in [("detail", detail.content.decode()), ("review", back)]:
             with self.subTest(page=page):
                 self.assertInHTML(
@@ -250,8 +256,8 @@ class CardFieldsTests(TestCase):
                     '<p>Take in <strong>liquid</strong>.</p></div></div>', html)
                 self.assertLess(html.index("<h3>Pronunciation</h3>"), html.index("<h3>Explanation</h3>"))
                 self.assertLess(html.index("<h3>Explanation</h3>"), html.index("<h3>Synonyms</h3>"))
-                self.assertEqual(html.count("data-pronounce="), 1)
-                speaker = html.index('data-pronounce="absorb" data-pronounce-language="English"')
+                self.assertEqual(html.count('data-play="word"'), 1)
+                speaker = html.index('data-play="word"')
                 self.assertLess(html.index("/əbˈzɔrb/"), speaker)
                 self.assertLess(speaker, html.index("/əbˈzɔːb/"))
         held.refresh_from_db()

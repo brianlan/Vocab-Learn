@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from urllib.parse import urlsplit
 import wave
@@ -37,13 +38,20 @@ def clip_bytes(seconds=6):
     return buffer.getvalue()
 
 
+def mp3_bytes():
+    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+        "anullsrc=r=16000:cl=mono", "-t", "6", "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+        check=True, capture_output=True).stdout
+
+
 CLIP = clip_bytes()
+MP3 = mp3_bytes()
 
 
 def back_html(marker="", panel_open=True):
     return ('<section class="recall-result"><span class="eyebrow">YOUR RECALL THIS TIME</span>' + marker + "</section>"
         '<p><button type="button" class="button pronunciation-button" aria-label="Play pronunciation"'
-        ' data-pronounce="sentence" data-pronounce-language="English"><span aria-hidden="true">🔊︎</span></button>'
+        ' data-play="word" data-src="/review/p-1/pronunciation/"><span aria-hidden="true">🔊︎</span></button>'
         '<span class="quiet" role="status" data-pronunciation-status></span></p>'
         '<details class="paired-examples"' + (" open" if panel_open else "") + '><summary>Paired examples</summary>'
         '<div class="illustration-inline with-illustration"><div class="illustration-sentences">'
@@ -106,6 +114,7 @@ class PracticeAudioBrowserTests(unittest.TestCase):
         self.held_restart = []
         self.hold_action = False
         self.held_actions = []
+        self.word_audio_status = 200
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.page.route("**/*", self.route)
 
@@ -118,12 +127,20 @@ class PracticeAudioBrowserTests(unittest.TestCase):
         path = urlsplit(route.request.url).path
         if path == "/fixture":
             route.fulfill(content_type="text/html", body=self.fixture)
+        elif path == "/card-fixture":
+            route.fulfill(content_type="text/html", body=self.card_fixture)
         elif path.startswith(("/review/p-1/audio/", "/review/p-2/audio/")):
             self.audio_requests.append(path.rstrip("/").rsplit("/", 1)[-1])
             if self.hold_audio:
                 self.held_audio.append(route)
             else:
                 route.fulfill(content_type="audio/wav", body=CLIP)
+        elif path.endswith("/pronunciation/") and path.startswith(("/review/", "/cards/")):
+            self.audio_requests.append("word")
+            if self.word_audio_status == 200:
+                route.fulfill(content_type="audio/mpeg", body=MP3)
+            else:
+                route.fulfill(status=self.word_audio_status, content_type="text/plain", body=b"missing")
         elif path.startswith("/illustrations/"):
             self.image_requests.append(path)
             route.fulfill(content_type="image/webp", body=SCENE_WEBP)
@@ -172,7 +189,15 @@ class PracticeAudioBrowserTests(unittest.TestCase):
             '<button class="button">Restart question</button></form></div>')
         article = article.replace("p-1", presentation)
         return (f'<!doctype html><html><head><link rel="icon" href="data:,"></head><body>{article}'
-            f'<script>{SCRIPT}</script><script>{PRONUNCIATION_SCRIPT}</script></body></html>')
+            f'<script>{SCRIPT}</script></body></html>')
+
+    @property
+    def card_fixture_html(self):
+        return ('<!doctype html><html><body><audio id="clip-player" preload="none"></audio>'
+            '<p><button type="button" data-play="word" data-src="/cards/1/pronunciation/">'
+            '<span aria-hidden="true">🔊︎</span></button>'
+            '<span role="status" data-pronunciation-status></span></p>'
+            f'<script>{PRONUNCIATION_SCRIPT}</script></body></html>')
 
     def load(self, *, init=None, **kwargs):
         self.fixture = self.fixture_html(**kwargs)
@@ -180,12 +205,18 @@ class PracticeAudioBrowserTests(unittest.TestCase):
             self.page.add_init_script(init)
         self.page.goto(ORIGIN + "/fixture")
 
-    def wait_for_audio(self, side, limit=30):
+    def load_card(self, *, init=None):
+        self.card_fixture = self.card_fixture_html
+        if init:
+            self.page.add_init_script(init)
+        self.page.goto(ORIGIN + "/card-fixture")
+
+    def wait_for_audio(self, side, limit=30, count=1):
         for _ in range(limit):
-            if side in self.audio_requests:
+            if self.audio_requests.count(side) >= count:
                 return
             self.page.wait_for_timeout(100)
-        self.fail(f"no {side} audio request; got {self.audio_requests}")
+        self.fail(f"fewer than {count} {side} audio requests; got {self.audio_requests}")
 
     def clock_elapsed(self):
         return self.page.evaluate("JSON.parse(localStorage.getItem('vocab-clock:p-1')).elapsed")
@@ -451,14 +482,10 @@ class PracticeAudioBrowserTests(unittest.TestCase):
                         presentation="p-2", autoplay="0"))
                     self.page.wait_for_url(ORIGIN + "/review/p-1/restart/")
 
-    def test_pronunciation_cancels_playing_and_pending_sentence_without_blocking_word_speech(self):
-        # Adapt only speech output; sentence playback and its pending response use native media.
-        self.page.add_init_script("""window.wordRequests = [];
-            window.SpeechSynthesisUtterance = function (text) { this.text = text; };
-            Object.defineProperty(window, 'speechSynthesis', {value: {
-                getVoices: () => [{lang: 'en-US'}], cancel: () => {},
-                speak: utterance => window.wordRequests.push({text: utterance.text, lang: utterance.lang,
-                    sentencePaused: document.querySelector('#clip-player').paused})
+    def test_word_pronunciation_cancels_playing_and_pending_sentence_and_plays_word_mp3(self):
+        self.page.add_init_script("""window.speechSynthesisReads = 0;
+            Object.defineProperty(window, 'speechSynthesis', {get() {
+                window.speechSynthesisReads++; return undefined;
             }});""")
         for pending in (False, True):
             with self.subTest(pending=pending):
@@ -467,261 +494,96 @@ class PracticeAudioBrowserTests(unittest.TestCase):
                 self.held_audio = []
                 self.load(autoplay="0")
                 self.page.click('[data-action=skip]')
-                self.page.wait_for_selector('[data-pronounce]', state="visible")
-                self.page.click('#back [data-play=target]')
+                self.page.wait_for_selector('#back [data-play="word"]', state="visible")
+                self.assertEqual(self.page.locator('#front [data-play="word"]').count(), 0)
+                self.page.click('#back [data-play="target"]')
                 self.wait_for_audio("target")
                 if pending:
                     self.assertEqual(self.page.evaluate("document.querySelector('#clip-player').readyState"), 0)
                 else:
                     self.until("document.querySelector('#clip-player').currentTime > 0.1")
-                self.page.evaluate("""document.querySelector('#clip-player').addEventListener('playing',
-                    () => window.lateSentenceStarted = true)""")
-                self.page.click('[data-pronounce] span')  # nested icon click still reaches both handlers
-                self.assertEqual(self.page.evaluate("window.wordRequests"), [
-                    {"text": "sentence", "lang": "en-US", "sentencePaused": True}])
+                self.page.click('#back [data-play="word"] span')  # delegated playback handles the nested icon
+                self.wait_for_audio("word")
+                self.until("document.querySelector('#clip-player').currentSrc.endsWith('/review/p-1/pronunciation/')"
+                           " && !document.querySelector('#clip-player').paused")
+                self.assertEqual(self.audio_requests, ["target", "word"])
+                self.assertEqual(self.page.evaluate("window.speechSynthesisReads"), 0)
                 self.hold_audio = False
                 for route in self.held_audio:
-                    route.fulfill(content_type="audio/wav", body=CLIP)
-                self.until("document.querySelector('#clip-player').readyState >= 2")
-                self.page.wait_for_timeout(400)
+                    try:
+                        route.fulfill(content_type="audio/wav", body=CLIP)
+                    except Exception:  # the source switch may already have cancelled this request
+                        pass
+                self.page.wait_for_timeout(200)
+                self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').currentSrc.endsWith('/review/p-1/pronunciation/')"
+                                                   " && !document.querySelector('#clip-player').paused"))
+                self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
                 self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
-                self.assertFalse(self.page.evaluate("Boolean(window.lateSentenceStarted)"))
 
-    def pronunciation_init(self, synth):
-        # Install a controllable speechSynthesis mock before pronunciation.js runs.
-        return f"""window.spoken = []; window.resumed = 0; window.cancels = 0;
-            window.voiceReads = 0;
-            window.SpeechSynthesisUtterance = function (text) {{ this.text = text; }};
-            let voices = [];
-            const listeners = {{}};
-            const synth = Object.assign({{
-                getVoices: () => {{ window.voiceReads++; return voices; }},
-                cancel: () => {{ window.cancels++;
-                    const utterance = window.lastUtterance;
-                    if (utterance?.onerror) utterance.onerror({{type: 'error', error: 'interrupted'}}); }},
-                speak: utterance => {{ window.lastUtterance = utterance;
-                    window.spoken.push({{lang: utterance.lang,
-                        voice: utterance.voice ? utterance.voice.name : null}}) }}
-            }}, {synth});
-            synth.addEventListener = (name, handler) => {{ (listeners[name] ??= []).push(handler); }};
-            window.setVoices = list => {{ voices = list;
-                (listeners.voiceschanged ?? []).forEach(handler => handler()); }};
-            window.dispatchVoicesChanged = () =>
-                (listeners.voiceschanged ?? []).forEach(handler => handler());
-            Object.defineProperty(window, 'speechSynthesis', {{value: synth}});"""
-
-    def reveal_back(self):
+    def test_failed_word_source_can_be_retried_on_practice_and_card_detail(self):
+        self.word_audio_status = 404
         self.load(autoplay="0")
-        self.page.click("[data-action=skip]")
-        self.page.wait_for_selector("#back [data-pronounce]", state="visible")
+        self.page.click('[data-action=skip]')
+        self.page.wait_for_selector('#back [data-play="word"]', state="visible")
+        self.page.click('#back [data-play="word"]')
+        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('failed')")
+        self.assertEqual(self.status_text(), "Pronunciation failed to play.")
+        self.assertEqual(self.audio_requests, ["word"])
+        self.word_audio_status = 200
+        self.page.click('#back [data-play="word"]')
+        self.wait_for_audio("word", count=2)
+        self.until("!document.querySelector('#clip-player').paused && document.querySelector('#clip-player').currentTime > 0")
+        self.assertEqual(self.audio_requests, ["word", "word"])
+        self.assertEqual(self.status_text(), "")
+        self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
+
+        self.audio_requests = []
+        self.word_audio_status = 404
+        self.load_card(init="""window.speechSynthesisReads = 0;
+            Object.defineProperty(window, 'speechSynthesis', {get() {
+                window.speechSynthesisReads++; return undefined;
+            }});""")
+        self.page.click('[data-play="word"] span')
+        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('failed')")
+        self.assertEqual(self.audio_requests, ["word"])
+
+        self.word_audio_status = 200
+        self.assertTrue(self.page.locator("#clip-player").count())
+        self.page.click('[data-play="word"] span')
+        self.wait_for_audio("word", count=2)
+        self.until("!document.querySelector('#clip-player').paused && document.querySelector('#clip-player').currentTime > 0")
+        self.assertEqual(self.audio_requests, ["word", "word"])
+        self.assertEqual(self.page.evaluate("window.speechSynthesisReads"), 0)
+        self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
+
+    def test_word_playback_survives_back_polling_and_interrupts_sentence(self):
+        self.statuses = [PROCESSING_A, PROCESSING_B, ASSESSED]
+        self.load(state="submitted")
+        self.page.wait_for_selector('#back [data-play="word"]', state="visible")
+        self.page.click('#back [data-play="word"]')
+        self.wait_for_audio("word")
+        self.until("!document.querySelector('#clip-player').paused")
+        self.page.evaluate("window.__player = document.querySelector('#clip-player')")
+        self.page.wait_for_timeout(1500)
+        self.assertTrue(self.page.evaluate("document.querySelector('#clip-player') === window.__player"))
+        self.assertTrue(self.page.evaluate("!document.querySelector('#clip-player').paused"))
+        self.assertEqual(self.audio_requests, ["word"])
+
+        self.page.click('#back [data-play="target"]')
+        self.wait_for_audio("target")
+        self.until("document.querySelector('#clip-player').currentSrc.endsWith('/audio/target/')"
+                   " && !document.querySelector('#clip-player').paused")
+        self.page.click('#back [data-play="word"]')
+        self.wait_for_audio("word")
+        self.until("document.querySelector('#clip-player').currentSrc.endsWith('/pronunciation/')"
+                   " && !document.querySelector('#clip-player').paused")
+        self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
 
     def status_text(self):
         return self.page.locator("[data-pronunciation-status]").text_content()
-
-    def status_attribute(self):
-        return self.page.locator("[data-pronunciation-status]").get_attribute("data-pronunciation-diagnostic")
-
-    def test_empty_voices_fall_back_to_language_and_voiceschanged_updates_later_clicks(self):
-        self.page.add_init_script(self.pronunciation_init(""))
-        self.reveal_back()
-        self.assertEqual(self.page.evaluate("window.voiceReads"), 1)  # the top-level warm read
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": None}])
-        self.assertEqual(self.page.evaluate("window.voiceReads"), 2)  # clicks re-read the live list
-        self.assertEqual(self.status_text(), "")  # a successful start keeps the status empty
-        # The voiceschanged listener refreshes voices itself, before any later click.
-        self.page.evaluate("window.setVoices([{lang: 'es-ES', name: 'Espanol', localService: true}])")
-        self.assertEqual(self.page.evaluate("window.voiceReads"), 3)
-        self.page.evaluate("document.querySelector('#back [data-pronounce]').dataset.pronounceLanguage = 'Spanish'")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken"), [
-            {"lang": "en-US", "voice": None}, {"lang": "es-ES", "voice": "Espanol"}])
-        # A nonempty wrong-language list still speaks by language without setting a voice.
-        self.page.evaluate("window.setVoices([{lang: 'fr-FR', name: 'Francais', localService: true}])")
-        self.page.evaluate("document.querySelector('#back [data-pronounce]').dataset.pronounceLanguage = 'English'")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken")[-1], {"lang": "en-US", "voice": None})
-
-    def test_underscore_tags_and_local_tiers_prefer_the_exact_locale(self):
-        self.page.add_init_script(self.pronunciation_init(""))
-        self.reveal_back()
-        # The equally exact cloud voice comes first; only the local preference may pick the device voice.
-        self.page.evaluate("window.setVoices([{lang: 'en-US', name: 'cloud', localService: false},"
-            " {lang: 'en_US', name: 'device', localService: true}])")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": "device"}])
-        # Within the equally local tier the exact locale beats an accent variant.
-        self.page.evaluate("window.setVoices([{lang: 'en-GB', name: 'britain', localService: true},"
-            " {lang: 'en-US', name: 'device', localService: true}])")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken")[-1], {"lang": "en-US", "voice": "device"})
-        # The same exact-locale preference applies within the remote tier.
-        self.page.evaluate("window.setVoices([{lang: 'en-GB', name: 'britain', localService: false},"
-            " {lang: 'en-US', name: 'cloud', localService: false}])")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken")[-1], {"lang": "en-US", "voice": "cloud"})
-        # Cloud-only exact lists still speak instead of reporting unavailable.
-        self.page.evaluate("window.setVoices([{lang: 'en-US', name: 'cloud-only', localService: false}])")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken")[-1], {"lang": "en-US", "voice": "cloud-only"})
-
-    def test_paused_engine_is_resumed_and_stuck_playback_is_interrupted(self):
-        self.page.add_init_script(self.pronunciation_init("""{
-            getVoices: () => [{lang: 'en-US', name: 'device', localService: true}],
-            paused: true, resume: () => window.resumed++,
-            cancel: () => { window.cancels++;
-                const stale = window.lastUtterance;
-                if (stale?.onerror) setTimeout(() =>
-                    stale.onerror({type: 'error', error: 'interrupted'}), 300); },
-            speak: utterance => { window.speechSynthesis.speaking = true;
-                window.lastUtterance = utterance;
-                window.spoken.push({lang: utterance.lang, voice: utterance.voice.name})} }"""))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.page.evaluate("window.spoken"), [{"lang": "en-US", "voice": "device"}])
-        self.assertEqual(self.page.evaluate("window.resumed"), 1)  # paused state was recovered
-        # A wedged utterance that never fires onend must not block the next click.
-        self.page.click("#back [data-pronounce]")
-        self.until("window.spoken.length === 2")
-        self.assertEqual(self.page.evaluate("window.cancels"), 1)  # active playback was interrupted
-        self.assertEqual(self.page.evaluate("window.resumed"), 2)
-        self.assertEqual([entry["voice"] for entry in self.page.evaluate("window.spoken")],
-                         ["device", "device"])
-        # The stale callback lands only after the retry started, so losing the attempt-token
-        # guard would surface onerror:interrupted here instead of staying silent.
-        self.page.wait_for_timeout(400)
-        self.assertEqual(self.status_text(), "")  # the deliberate cancel shows no spurious message
-        self.assertIsNone(self.status_attribute())
-
-    def test_late_start_after_the_timeout_clears_the_diagnostic(self):
-        self.page.add_init_script(self.pronunciation_init("""{
-            getVoices: () => [{lang: 'en-US'}],
-            speak: utterance => { window.starts = (window.starts ?? 0) + 1;
-                setTimeout(() => utterance.onstart &&
-                    utterance.onstart({type: 'start'}), 1600);
-                setTimeout(() => utterance.onend && utterance.onend({type: 'end'}), 2000); } }"""))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('did not start')")
-        self.until("document.querySelector('[data-pronunciation-status]').textContent === ''")  # late onstart
-        self.page.click("#back [data-pronounce]")  # the queue is not wedged by the late start
-        self.until("window.starts === 2")
-
-    def test_deliberate_cancel_and_idle_pagehide_stay_distinct(self):
-        self.page.add_init_script(self.pronunciation_init("{getVoices: () => [{lang: 'en-US'}]}"))
-        self.reveal_back()
-        self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")  # idle hide never cancels
-        self.assertEqual(self.page.evaluate("window.cancels"), 0)
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(len(self.page.evaluate("window.spoken")), 1)  # the engine is still usable
-        self.assertEqual(self.status_text(), "")
-
-    def test_interruption_of_the_current_attempt_is_reported(self):
-        # The engine itself interrupted while this attempt was still current; no module cancel ran.
-        self.page.add_init_script(self.pronunciation_init("""{
-            getVoices: () => [{lang: 'en-US'}],
-            speak: utterance => setTimeout(() => utterance.onerror &&
-                utterance.onerror({type: 'error', error: 'interrupted'}), 300)}"""))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('interrupted')")
-        self.assertEqual(self.status_text(), "Pronunciation failed (interrupted).")
-        self.assertEqual(self.status_attribute(), "onerror:interrupted voices:1")
-
-    def test_failures_follow_a_replacement_of_the_review_back(self):
-        self.page.add_init_script(self.pronunciation_init("""{
-            getVoices: () => [{lang: 'en-US'}],
-            speak: utterance => setTimeout(() => utterance.onerror &&
-                utterance.onerror({type: 'error', error: 'synthesis-failed'}), 400)}"""))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        # Polling replaced the whole back, old detached paragraph included, between the click
-        # and its delayed failure; the scoped lookup would otherwise find the dead span.
-        self.page.evaluate("""() => { document.querySelector('#back').innerHTML =
-            '<p><button type="button" data-pronounce="sentence" data-pronounce-language="English">'
-            + '🔊︎</button><span class="quiet" role="status" data-pronunciation-status></span></p>'; }""")
-        self.until("document.querySelector('#back [data-pronunciation-status]')"
-            ".textContent.includes('synthesis-failed')")
-        self.assertEqual(self.status_text(), "Pronunciation failed (synthesis-failed).")
-        self.assertEqual(self.status_attribute(), "onerror:synthesis-failed voices:1")
-
-    def test_deferred_speak_faults_are_contained(self):
-        self.page.add_init_script(self.pronunciation_init("""{
-            getVoices: () => [{lang: 'en-US', name: 'device', localService: true}],
-            speak: utterance => { if (window.spoken.length) throw new Error('speak exploded');
-                window.speechSynthesis.speaking = true;
-                window.spoken.push({lang: utterance.lang, voice: utterance.voice.name}); } }"""))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(len(self.page.evaluate("window.spoken")), 1)
-        self.page.click("#back [data-pronounce]")  # retried after a cancel, outside the click handler
-        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('speak exploded')")
-        self.assertEqual(self.status_text(), "Pronunciation failed: Error: speak exploded")
-        self.assertEqual(self.status_attribute(), "exception")
-        self.page.wait_for_timeout(1400)  # the watchdog must not overwrite the fault
-        self.assertIn("speak exploded", self.status_text())
-        self.assertNotIn("did not start", self.status_text())
-        self.assertEqual(len(self.page.evaluate("window.spoken")), 1)
-
-    def test_voiceschanged_refresh_faults_are_contained(self):
-        self.page.add_init_script(self.pronunciation_init(
-            "{getVoices: () => { if (window.broken) throw new Error('voice reads exploded');"
-            " return window.voiceList ?? []; }}"))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(len(self.page.evaluate("window.spoken")), 1)
-        self.page.evaluate("window.broken = true")
-        self.page.evaluate("window.dispatchVoicesChanged()")  # the refresh fault is swallowed
-        self.assertEqual(self.status_text(), "")
-        self.page.click("#back [data-pronounce]")  # a later click reports the read fault cleanly
-        self.assertEqual(self.status_text(), "Pronunciation failed: Error: voice reads exploded")
-        self.assertEqual(self.status_attribute(), "exception")
-        self.assertEqual(len(self.page.evaluate("window.spoken")), 1)
-
-    def test_silent_start_reports_a_timeout_diagnostic(self):
-        self.page.add_init_script(self.pronunciation_init(
-            "{getVoices: () => [{lang: 'en-US'}], speak: () => {}}"))  # no events ever fire
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('did not start')")
-        self.assertEqual(self.status_text(), "Pronunciation did not start.")
-        self.assertTrue((self.status_attribute() or "").startswith("silent-start"))
-
-    def test_onerror_reports_a_distinct_diagnostic(self):
-        self.page.add_init_script(self.pronunciation_init("""{
-            getVoices: () => [{lang: 'en-US'}],
-            speak: utterance => setTimeout(() => utterance.onerror &&
-                utterance.onerror({type: 'error', error: 'synthesis-failed'}), 50)}"""))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('synthesis-failed')")
-        self.assertEqual(self.status_text(), "Pronunciation failed (synthesis-failed).")
-        self.assertEqual(self.status_attribute(), "onerror:synthesis-failed voices:1")
-
-    def test_unsupported_language_reports_a_diagnostic(self):
-        self.page.add_init_script(self.pronunciation_init("{getVoices: () => []}"))
-        self.reveal_back()
-        self.page.evaluate("document.querySelector('#back [data-pronounce]').dataset.pronounceLanguage = 'French'")
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.status_text(), "No pronunciation voice for this language.")
-        self.assertEqual(self.status_attribute(), "language-unsupported")
-
-    def test_missing_speech_api_reports_a_diagnostic(self):
-        self.page.add_init_script("Object.defineProperty(window, 'speechSynthesis', {value: undefined});")
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.assertEqual(self.status_text(), "Speech synthesis is not available in this browser.")
-        self.assertEqual(self.status_attribute(), "speech-api-missing")
-
-    def test_throwing_getvoices_reports_an_exception_diagnostic(self):
-        self.page.add_init_script(self.pronunciation_init(
-            "{getVoices: () => { throw new Error('voice list exploded'); }}"))
-        self.reveal_back()
-        self.page.click("#back [data-pronounce]")
-        self.assertIn("voice list exploded", self.status_text())
-        self.assertTrue(self.status_text().startswith("Pronunciation failed:"))
-        self.assertEqual(self.status_attribute(), "exception")
-        self.assertEqual(self.page.evaluate("window.spoken"), [])  # the fault never reached speak()
 
     def test_polling_preserves_one_player_and_back_controls_without_implicit_replay(self):
         self.statuses = [PROCESSING_A, PROCESSING_B, ASSESSED]

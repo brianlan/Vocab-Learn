@@ -1,7 +1,7 @@
 <div class="row spread"><span class="eyebrow">THE OTHER SIDE</span><span class="pill">{% if attempt.state == 'submitted' or attempt.state == 'processing' %}Checking…{% elif attempt.state == 'skipped' %}Skipped{% elif attempt.state == 'closed_unassessed' or attempt.state == 'failed' %}Not assessed{% else %}Your recall this time{% endif %}</span></div>
 <h2 class="answer" data-selection-region data-selection-language="{{ back.target_language }}">{{ back.word }}</h2>
 {% if back.definition_generated %}<p><span class="pill">AI-generated definition</span></p>{% endif %}
-{% include 'learning/teaching.html' with teaching=back teaching_word=back.word teaching_language=back.target_language definition_generated=back.definition_generated %}
+{% include 'learning/teaching.html' with teaching=back teaching_language=back.target_language definition_generated=back.definition_generated %}
 <details class="paired-examples"><summary>Paired examples</summary>
 <div class="illustration-inline{% if illustration %} with-illustration{% endif %}"><div class="illustration-sentences">
 <p class="sentence-audio"><span data-selection-region data-selection-language="{{ back.target_language }}">{{ back.target_sentence }}</span>{% if audio.target %}<button type="button" class="button pronunciation-button" aria-label="Play target example sentence ({{ back.target_language }})" data-play="target" data-src="{{ audio.target.url }}"><span aria-hidden="true">🔊︎</span></button>{% endif %}</p>
