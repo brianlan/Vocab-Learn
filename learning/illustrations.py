@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from . import providers
 from .models import ExampleIllustration
-from .work import speech_referenced
+from .revisions import speech_referenced
 
 PROMPT_VERSION = "illustration-v2"
 CAPTION_INSTRUCTION = """Write one English scene caption for a single illustration of the supplied bilingual example pair. Use both sentences and the target expression to choose the meaning the illustration should convey.
