@@ -541,7 +541,7 @@ class LearningTests(TestCase):
         self.assertIn('<h2 class="answer" data-selection-region data-selection-language="English">misunderstanding</h2>',html)
         self.assertIn(card.explanation,html)
         self.assertIn("/ˌmɪsʌndərˈstændɪŋ/",html)
-        self.assertNotIn("data-pronounce=",html)
+        self.assertNotIn('data-play="word"',html)
         self.assertNotIn("A legacy generated native definition",html)
         p.refresh_from_db();self.assertEqual(p.snapshot["gloss"],"A legacy generated native definition")
 

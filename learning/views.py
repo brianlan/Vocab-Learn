@@ -236,10 +236,13 @@ def card_view(request, card_id):
     superseded = None if manual else card.generation_jobs.filter(
         mode="manual", source_version=card.source_version, state="cancelled").order_by("-requested_at").first()
     teaching = lexical.details(card)
+    word_audio_url = (reverse("card_word_audio", args=[card.pk])
+                      if teaching["pronunciations"] and speech.available_word(card.word, card.target_language) else None)
     return page(request, "learning/card.html", {"card": card, "job": job, "manual": manual, "superseded": superseded, "nav": "decks",
         "card_illustration": illustration_url(card.active_pair_id) if card.active_pair_id else None,
         "definition_generated": authoring.definition_generated(card),
-        "teaching": teaching, "explanation_html": render(teaching["explanation"]).html})
+        "teaching": teaching, "word_audio_url": word_audio_url,
+        "explanation_html": render(teaching["explanation"]).html})
 
 
 @login_required
@@ -337,6 +340,49 @@ def practice_audio(p, attempt):
             for side in ("target", "native") if side in ready and side in allowed}
 
 
+def practice_word_audio(p, attempt):
+    word = review.frozen_word(p)
+    if not review.word_visible(p, attempt) or not speech.available_word(*word):
+        return None
+    return reverse("presentation_word_audio", args=[p.pk])
+
+
+@login_required
+@require_GET
+def card_word_audio(request, card_id):
+    card = get_object_or_404(Card, pk=card_id, deck__owner=request.user)
+    clip = speech.available_word(card.word, card.target_language)
+    if not clip:
+        raise Http404("This pronunciation is not available.")
+    try:
+        audio = (settings.TTS_DIR/clip.file).open("rb")
+    except FileNotFoundError:
+        raise Http404("This pronunciation is not available.") from None
+    response = FileResponse(audio, content_type="audio/mpeg")
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+@require_GET
+def presentation_word_audio(request, presentation_id):
+    p = get_object_or_404(Presentation.objects.select_related("card__deck"), pk=presentation_id, user=request.user)
+    attempt = Attempt.objects.filter(presentation=p).first()
+    if not review.word_visible(p, attempt):
+        raise Http404("This pronunciation is not available.")
+    word = review.frozen_word(p)
+    clip = speech.available_word(*word)
+    if not clip:
+        raise Http404("This pronunciation is not available.")
+    try:
+        audio = (settings.TTS_DIR/clip.file).open("rb")
+    except FileNotFoundError:
+        raise Http404("This pronunciation is not available.") from None
+    response = FileResponse(audio, content_type="audio/mpeg")
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 @login_required
 @require_GET
 def clip_audio(request, presentation_id, side):
@@ -386,7 +432,7 @@ def illustration_url(pair_id):
     return reverse("illustration_image", args=[pair_id]) if illustrations.ready_illustration(pair_id) else None
 
 
-def render_back(request, a, audio, illustration):
+def render_back(request, a, audio, illustration, word_audio_url):
     p = a.presentation
     card = Card.objects.get(pk=p.card_id)
     next_review = (review.relative_due(a.next_due or card.available_at)
@@ -394,7 +440,8 @@ def render_back(request, a, audio, illustration):
     return render_to_string("learning/back.html", {"attempt": a, "p": p, "back": review.back_context(p),
         "explanation_html": render(p.snapshot["explanation"]).html, "label": review.LABELS.get(a.grade),
         "next_review": next_review,
-        "practice_url": practice_url(p.scope_deck_id), "audio": audio, "illustration": illustration,
+        "practice_url": practice_url(p.scope_deck_id), "audio": audio,
+        "word_audio_url": word_audio_url, "illustration": illustration,
         "terminal": a.state in review.TERMINAL,
         "can_retry": a.state == "failed" and a.duration is not None and a.error_stage != "timing"}, request=request)
 
@@ -410,7 +457,8 @@ def payload(request, a, *, fresh_page=False):
         "deadline": a.deadline.isoformat() if a.deadline and a.state in ("submitted", "processing") else None,
         "metrics": counts(request.user, p.scope_deck), "collection": card.collection,
         "back_html": render_back(request, a, {} if history else practice_audio(p, a),
-                                 None if history else practice_illustration(p))}
+                                  None if history else practice_illustration(p),
+                                  None if history else practice_word_audio(p, a))}
 
 
 @login_required

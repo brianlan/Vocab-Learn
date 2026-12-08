@@ -10,8 +10,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from learning import authoring, review, work
-from learning.models import Attempt, Card, Deck, ExamplePair, LearnerPreferences, SpeechClip
+from learning import authoring, review, speech, work
+from learning.models import Attempt, Card, Deck, ExamplePair, LearnerPreferences, SpeechClip, WordSpeech
 from learning.tests.test_learning import PAIR, VOCAB
 
 
@@ -43,6 +43,14 @@ class PracticeAudioTests(TestCase):
             SpeechClip.objects.filter(pk=clip.pk).update(state="done", file=f"{pair.pk}.{side}.mp3")
             (Path(settings.TTS_DIR)/f"{pair.pk}.{side}.mp3").write_bytes(sound)
 
+    def publish_word(self, word=VOCAB["word"], language=VOCAB["target_language"], sound=b"word-bytes"):
+        row, _ = WordSpeech.objects.get_or_create(key=speech.word_key(language, word),
+            defaults={"word": word, "language": language})
+        name = f"{row.key}.mp3"
+        WordSpeech.objects.filter(pk=row.pk).update(state="done", file=name)
+        (Path(settings.TTS_DIR)/name).write_bytes(sound)
+        return row
+
     def present(self, card, direction):
         Card.objects.filter(pk=card.pk).update(due=timezone.now()-timedelta(seconds=1), deferred_until=None,
             direction_block=[direction, "production" if direction == "recognition" else "recognition"],
@@ -51,6 +59,84 @@ class PracticeAudioTests(TestCase):
 
     def clip_url(self, p, side):
         return reverse("clip_audio", args=[p.pk, side])
+
+    def word_url(self, card):
+        return reverse("card_word_audio", args=[card.pk])
+
+    def practice_word_url(self, p):
+        return reverse("presentation_word_audio", args=[p.pk])
+
+    def test_word_pronunciation_requires_owner_and_committed_reveal(self):
+        card = self.prepared_card()
+        self.publish(card.active_pair)
+        self.publish_word()
+        p = self.present(card, "recognition")
+        url = self.practice_word_url(p)
+        page = self.client.get(reverse("presentation", args=[p.pk])).content.decode()
+        self.assertNotIn('data-play="word"', page)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(self.word_url(card)).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.force_login(self.user)
+
+        review.submit(p, "skip")
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Content-Type"], "audio/mpeg")
+        self.assertEqual(set(response.headers["Cache-Control"].split(", ")), {"private", "no-store"})
+        self.assertEqual(b"".join(response.streaming_content), b"word-bytes")
+        page = self.client.get(reverse("presentation", args=[p.pk])).content.decode()
+        self.assertNotIn("data-play", page)  # fresh terminal history omits sentence and word controls
+
+    def test_word_pronunciation_resolves_frozen_snapshot_across_card_edit(self):
+        card = self.prepared_card()
+        self.publish_word(sound=b"frozen-word")
+        p = self.present(card, "recognition")
+        review.submit(p, "skip")
+
+        changed_word, changed_language = "changed expression", "Spanish"
+        Card.objects.filter(pk=card.pk).update(word=changed_word, target_language=changed_language)
+        self.publish_word(changed_word, changed_language, sound=b"current-word")
+
+        frozen = self.client.get(self.practice_word_url(p))
+        current = self.client.get(self.word_url(card))
+        self.assertEqual(b"".join(frozen.streaming_content), b"frozen-word")
+        self.assertEqual(b"".join(current.streaming_content), b"current-word")
+        detail = self.client.get(reverse("card", args=[card.pk])).content.decode()
+        self.assertIn(f'data-play="word" data-src="{self.word_url(card)}"', detail)
+        back = self.client.get(reverse("status", args=[p.pk])).json()["back_html"]
+        self.assertIn(f'data-play="word" data-src="{self.practice_word_url(p)}"', back)
+
+    def test_unready_and_missing_word_audio_omits_speaker_button(self):
+        card = self.prepared_card()
+        row = WordSpeech.objects.get(key=speech.word_key(VOCAB["target_language"], VOCAB["word"]))
+        p = self.present(card, "recognition")
+        url = self.practice_word_url(p)
+
+        for state in ("queued", "processing", "failed"):
+            WordSpeech.objects.filter(pk=row.pk).update(state=state, file="")
+            detail = self.client.get(reverse("card", args=[card.pk])).content.decode()
+            front = self.client.get(reverse("presentation", args=[p.pk])).content.decode()
+            self.assertIn("/ˌmɪsʌndərˈstændɪŋ/", detail)
+            self.assertNotIn('data-play="word"', detail)
+            self.assertNotIn('data-play="word"', front)
+            self.assertEqual(self.client.get(self.word_url(card)).status_code, 404)
+
+            review.submit(p, "skip")
+            back = self.client.get(reverse("status", args=[p.pk])).json()["back_html"]
+            self.assertNotIn('data-play="word"', back)
+            self.assertEqual(self.client.get(url).status_code, 404)
+
+        WordSpeech.objects.filter(pk=row.pk).update(state="done", file="missing.mp3")
+        (Path(settings.TTS_DIR)/"missing.mp3").unlink(missing_ok=True)
+        detail = self.client.get(reverse("card", args=[card.pk])).content.decode()
+        back = self.client.get(reverse("status", args=[p.pk])).json()["back_html"]
+        self.assertNotIn('data-play="word"', detail)
+        self.assertNotIn('data-play="word"', back)
+        self.assertEqual(self.client.get(self.word_url(card)).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_front_serves_only_the_visible_side_for_both_directions(self):
         card = self.prepared_card()

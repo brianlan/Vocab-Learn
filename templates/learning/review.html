@@ -1,7 +1,6 @@
 {% extends 'learning/base.html' %}{% load static %}
 {% block head %}
 <script src="{% static 'review.js' %}" defer></script>
-<script src="{% static 'pronunciation.js' %}" defer></script>
 {% endblock %}
 {% block content %}<header class="page-heading"><span class="eyebrow">ONE MOMENT OF RECALL</span><h1>Let it come to you.</h1><p class="lead">A question. Your voice. A little more remembered.</p></header><div class="study-grid"><section><div class="row spread deck-heading"><span>▱ &nbsp;{{ p.card.deck.name }}</span><span class="pill" data-collection-label>{% if p.card.collection == 'Forgot' %}Forgot collection{% else %}Normal review{% endif %}</span></div>
 <article id="review-card" class="panel review-card" data-presentation="{{ p.pk }}" data-state="{{ initial_state }}" data-deadline="{{ initial_deadline }}" data-first-display="{{ first_display|yesno:'1,0' }}" data-autoplay="{{ autoplay|yesno:'1,0' }}" data-action-url="{% url 'action' p.pk %}" data-status-url="{% url 'status' p.pk %}" data-retry-url="{% url 'attempt_retry' p.pk %}" data-exit-url="{% url 'attempt_exit' p.pk %}">
