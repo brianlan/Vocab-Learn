@@ -284,17 +284,18 @@ class FamiliarWordsTests(TestCase):
         self.score(forgot_far, ["E", "E"])
         normal_top = self.make_card("normal top", due=now + timedelta(days=10))
         self.score(normal_top, ["E"])
-        # Exact accuracy tie-breaker at equal due: 5/13 (38.46%) beats 3/8 (37.50%) though both round to 38%.
+        # Exact accuracy beats both the rounded percent and D/E count: 5/13 > 6/16,
+        # although both display 38% and 6/16 has more D/E reviews and a lower card id.
         tied_due = now + timedelta(days=5)
-        exact_hi = self.make_card("exact hi", due=tied_due)
+        exact_lo = self.make_card("exact 6/16", due=tied_due)
+        self.score(exact_lo, ["E"] * 6 + ["A"] * 10)
+        exact_hi = self.make_card("exact 5/13", due=tied_due)
         self.score(exact_hi, ["E"] * 5 + ["C"] * 8)
-        exact_lo = self.make_card("exact lo", due=tied_due)
-        self.score(exact_lo, ["E"] * 3 + ["A"] * 5)
-        # Same due and same exact accuracy (50%): higher D/E count (2 vs 1) wins.
-        de_hi = self.make_card("de hi", due=now + timedelta(days=3))
-        self.score(de_hi, ["D", "E", "C", "B"])
-        de_lo = self.make_card("de lo", due=now + timedelta(days=3))
+        # Same due and exact accuracy (50%): higher D/E count wins despite its later id.
+        de_lo = self.make_card("de 1/2", due=now + timedelta(days=3))
         self.score(de_lo, ["D", "A"])
+        de_hi = self.make_card("de 2/4", due=now + timedelta(days=3))
+        self.score(de_hi, ["D", "E", "C", "B"])
         # Same due, exact accuracy, and D/E count: lower card pk wins.
         pk_first = self.make_card("pk first", due=now + timedelta(days=2))
         pk_second = self.make_card("pk second", due=now + timedelta(days=2))
@@ -309,7 +310,7 @@ class FamiliarWordsTests(TestCase):
         self.assertEqual(len(items), 20)
         self.assertEqual([item["rank"] for item in items], list(range(1, 21)))
         self.assertEqual([item["card"].word for item in items[:7]],
-                         ["normal top", "exact hi", "exact lo", "de hi", "de lo", "pk first", "pk second"])
+                         ["normal top", "exact 5/13", "exact 6/16", "de 2/4", "de 1/2", "pk first", "pk second"])
         self.assertNotIn(forgot_far.pk, [item["card"].pk for item in items])
 
         # With fewer than 20 Normal cards, Forgot appears after every Normal card.
@@ -391,6 +392,18 @@ class FamiliarWordsTests(TestCase):
         self.assertEqual(arch_resp.context["familiar"], [])
         self.assertIn("No familiar words yet.", arch_resp.content.decode())
 
+    def test_progress_history_renders_long_unbroken_reference_in_lower_grid(self):
+        card = self.make_card("long reference")
+        self.score(card, ["E"])
+        scored = ScoredReview.objects.get(card=card)
+        scored.snapshot = {**scored.snapshot, "word": "pneumonoultramicroscopicsilicovolcanoconiosis"}
+        scored.save(update_fields=["snapshot"])
+
+        response = self.client.get(reverse("statistics") + "?window=all")
+        html = response.content.decode()
+        self.assertContains(response, "Reference: pneumonoultramicroscopicsilicovolcanoconiosis")
+        self.assertIn('<div class="two-columns below"><section><h2 class="section-title">Review history</h2>', html)
+
     def test_familiar_words_due_labels_untruncated_deck_links_and_query_budget(self):
         long_deck_name = "Comprehensive Workplace Expressions & 商务英语高频表达核心词汇合集"
         long_deck = Deck.objects.create(owner=self.user, name=long_deck_name)
@@ -399,10 +412,14 @@ class FamiliarWordsTests(TestCase):
         due_past = self.make_card("word overdue", deck=long_deck, due=now - timedelta(minutes=5))
         due_exact = self.make_card("word due exact", deck=long_deck, due=now)
         due_under_day = self.make_card("word under day", deck=long_deck, due=now + timedelta(hours=23))
+        due_exact_day = self.make_card("word exact day", deck=long_deck, due=now + timedelta(hours=24))
+        due_forty_hours = self.make_card("word forty hours", deck=long_deck, due=now + timedelta(hours=40))
         due_days = self.make_card("word five days", deck=long_deck, due=now + timedelta(days=5))
         forgot_future = self.make_card("word forgot", deck=long_deck, collection="Forgot",
                                        due=now + timedelta(days=10))
         for card, grades in ((due_days, ["E", "D", "C", "A"]),
+                             (due_forty_hours, ["E"]),
+                             (due_exact_day, ["E"]),
                              (due_under_day, ["E"]),
                              (due_exact, ["D"]),
                              (due_past, ["C"]),
@@ -415,20 +432,20 @@ class FamiliarWordsTests(TestCase):
         html = response.content.decode()
         items = response.context["familiar"]
         self.assertEqual([item["due_label"] for item in items],
-                         ["Due 5d", "Due <1d", "Due now", "Due now", "Due 10d"])
-        self.assertEqual([item["warm"] for item in items], [False, False, True, True, True])
+                         ["Due 5d", "Due 2d", "Due 1d", "Due <1d", "Due now", "Due now", "Due 10d"])
+        self.assertEqual([item["warm"] for item in items], [False, False, False, False, True, True, True])
         self.assertIn("DE 2 · C 1 · AB 1 · 50% accuracy", html)
         self.assertIn(f"1 · {escape(long_deck_name)}", html)
-        for card in (due_days, due_under_day, due_exact, due_past, forgot_future):
+        for card in (due_days, due_forty_hours, due_exact_day, due_under_day, due_exact, due_past, forgot_future):
             self.assertIn(f'href="{reverse("card", args=[card.pk])}"', html)
         # Review history (left) and Most familiar words (right) share the two-column grid below the heatmap.
         grid_start = html.index('<div class="two-columns below"><section><h2 class="section-title">Review history</h2>')
         self.assertLess(grid_start, html.index('<h2 class="section-title">Most familiar words</h2>'))
 
-        # Bounded queries: familiar_words takes <= 2 queries and /progress/ query count is independent of row count.
+        # One grouped read, and /progress/ query count is independent of row count.
         with CaptureQueriesContext(connection) as small_ctx:
             views.familiar_words(self.user)
-        self.assertLessEqual(len(small_ctx), 2)
+        self.assertEqual(len(small_ctx), 1)
         with CaptureQueriesContext(connection) as view_small:
             self.client.get(reverse("statistics") + "?window=all")
         for i in range(15):
@@ -437,7 +454,7 @@ class FamiliarWordsTests(TestCase):
         with CaptureQueriesContext(connection) as large_ctx:
             result = views.familiar_words(self.user)
         self.assertEqual(len(result), 20)
-        self.assertLessEqual(len(large_ctx), 2)
+        self.assertEqual(len(large_ctx), 1)
         with CaptureQueriesContext(connection) as view_large:
             self.client.get(reverse("statistics") + "?window=all")
         self.assertEqual(len(view_large), len(view_small))

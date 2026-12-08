@@ -130,27 +130,24 @@ def due_label(due, now=None):
 def familiar_words(user, deck=None, limit=20):
     """Top familiar active Ready cards with at least one ScoredReview on their current
     source version: Normal ahead of Forgot, furthest due first, ties by exact accuracy, D/E
-    count, then card id. Respects Deck; ignores Window; bounded to 1–2 queries."""
-    rows = (ScoredReview.objects
-        .filter(user=user, card__in=review.available(user, deck),
-                snapshot__source_version=F("card__source_version"))
-        .values("card", "card__collection", "card__due")
-        .annotate(total=Count("pk"),
-                  de_count=Count("pk", filter=Q(grade__in=["D", "E"])),
-                  c_count=Count("pk", filter=Q(grade="C")),
-                  ab_count=Count("pk", filter=Q(grade__in=["A", "B"]))))
-    ranked = sorted(rows, key=lambda r: (r["card__collection"] == "Forgot", -r["card__due"].timestamp(),
-                                         -(r["de_count"] / r["total"]), -r["de_count"], r["card"]))[:limit]
-    if not ranked:
-        return []
-    cards = Card.objects.select_related("deck").in_bulk([r["card"] for r in ranked])
+    count, then card id. Respects Deck; ignores Window. One grouped read keeps card data and
+    its scores on the same database snapshot."""
+    cards = list(review.available(user, deck)
+        .filter(scoredreview__user=user, scoredreview__snapshot__source_version=F("source_version"))
+        .select_related("deck")
+        .annotate(total=Count("scoredreview__pk"),
+                  de_count=Count("scoredreview__pk", filter=Q(scoredreview__grade__in=["D", "E"])),
+                  c_count=Count("scoredreview__pk", filter=Q(scoredreview__grade="C")),
+                  ab_count=Count("scoredreview__pk", filter=Q(scoredreview__grade__in=["A", "B"]))))
+    ranked = sorted(cards, key=lambda card: (card.collection == "Forgot", -card.due.timestamp(),
+                                              -(card.de_count / card.total), -card.de_count, card.pk))[:limit]
     now = timezone.now()
-    return [{"rank": rank, "card": cards[r["card"]],
-             "de_count": r["de_count"], "c_count": r["c_count"], "ab_count": r["ab_count"],
-             "accuracy": round(100 * r["de_count"] / r["total"]),
-             "due_label": due_label(r["card__due"], now),
-             "warm": r["card__collection"] == "Forgot" or r["card__due"] <= now}
-            for rank, r in enumerate(ranked, 1)]
+    return [{"rank": rank, "card": card,
+             "de_count": card.de_count, "c_count": card.c_count, "ab_count": card.ab_count,
+             "accuracy": round(100 * card.de_count / card.total),
+             "due_label": due_label(card.due, now),
+             "warm": card.collection == "Forgot" or card.due <= now}
+            for rank, card in enumerate(ranked, 1)]
 
 
 def counts(user, deck=None):
