@@ -86,7 +86,7 @@ def enqueue_word(word, language, *, backfill=False):
         updates["backfill"] = False
     if requeued:
         updates.update(state="queued", backfill=backfill, claim=uuid.uuid4(), execution=row.execution+1,
-            requested_at=timezone.now(), error="", error_category="")
+            requested_at=timezone.now(), error="", error_category="", retryable=True)
     if updates:
         WordSpeech.objects.filter(pk=row.pk).update(**updates)
     return requeued
@@ -119,7 +119,7 @@ def expire():
         error_category="timeout")
     WordSpeech.objects.filter(state="processing", deadline__lte=timezone.now()).update(
         state="failed", claim=uuid.uuid4(), error="Speech execution expired. Retry the word explicitly.",
-        error_category="timeout")
+        error_category="timeout", retryable=True)
 
 
 @transaction.atomic
@@ -300,6 +300,6 @@ def backfill_words(user, *, dry_run=False):
             counts["completed"] += 1
         if dry_run:
             continue
-        if enqueue_word(word, language, backfill=True):
+        if (row is None or row.state in ("failed", "skipped")) and enqueue_word(word, language, backfill=True):
             counts["enqueued"] += 1
     return counts
