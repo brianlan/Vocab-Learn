@@ -1,4 +1,4 @@
-"""Private Vocabulary creation and preparation queries, authenticated only by API key."""
+"""Private card creation and preparation queries, authenticated only by API key."""
 import json
 from functools import wraps
 from django.core.exceptions import RequestDataTooBig, ValidationError
@@ -18,7 +18,7 @@ def authorized(method):
         def wrapped(request, *args, **kwargs):
             key = api_keys.authenticate(request.headers.get("Authorization", ""))
             if not key:
-                return JsonResponse({"error": "Supply an active Vocabulary API key in the Authorization header."},
+                return JsonResponse({"error": "Supply an active API key in the Authorization header."},
                                     status=401, headers={"WWW-Authenticate": "Bearer"})
             if request.method != method:
                 return JsonResponse({"error": "Method not allowed."}, status=405, headers={"Allow": method})
@@ -40,11 +40,11 @@ def representation(card):
             "target_language": card.target_language, "native_language": card.native_language,
             "ready": card.ready, "archived": card.archived, "preparation": preparation,
             "ai_generated_explanation": authoring.definition_generated(card),
-            "status_url": reverse("api_vocabulary", args=[card.pk])}
+            "status_url": reverse("api_card", args=[card.pk])}
 
 
 @authorized("POST")
-def create_vocabulary(request, owner, deck_id):
+def create_card(request, owner, deck_id):
     deck = Deck.objects.filter(pk=deck_id, owner=owner, archived=False).first()
     if not deck:
         return JsonResponse({"error": "Private active deck not found."}, status=404)
@@ -63,7 +63,7 @@ def create_vocabulary(request, owner, deck_id):
         if len(body) > REQUEST_LIMIT:
             raise RequestDataTooBig
     except RequestDataTooBig:
-        return JsonResponse({"error": "A Vocabulary request is limited to 64 KB."}, status=413)
+        return JsonResponse({"error": "A request is limited to 64 KB."}, status=413)
     try:
         data = json.loads(body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -75,13 +75,13 @@ def create_vocabulary(request, owner, deck_id):
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
     return JsonResponse({**representation(card), "created": created}, status=201 if created else 200,
-                        headers={"Location": reverse("api_vocabulary", args=[card.pk])})
+                        headers={"Location": reverse("api_card", args=[card.pk])})
 
 
 @authorized("GET")
-def vocabulary(request, owner, card_id):
+def card_detail(request, owner, card_id):
     card = Card.objects.filter(pk=card_id, deck__owner=owner).first()
     if not card:
-        return JsonResponse({"error": "Private Vocabulary Card not found."}, status=404)
+        return JsonResponse({"error": "Private Card not found."}, status=404)
     work.expire_generations()
     return JsonResponse(representation(card))

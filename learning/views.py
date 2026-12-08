@@ -214,11 +214,11 @@ def card_edit(request, deck_id, card_id=None):
                 saved, created = authoring.save_card(deck, form.cleaned_data, card,
                     expected_identity=form.cleaned_data.get("source_identity")), True
             messages.success(request, "This card already exists in this deck. Its content and progress were kept." if not created else
-                             "Card saved." if saved.ready else "Source saved. Vocabulary details and examples are preparing; you can leave this page.")
+                             "Card saved." if saved.ready else "Source saved. Card details and examples are preparing; you can leave this page.")
             return redirect("card", saved.pk)
         except ValidationError as e:
             form.add_error(None, e)
-    return page(request, "learning/form.html", {"form": form, "title": ("Edit " if card else "New ")+"vocabulary card",
+    return page(request, "learning/form.html", {"form": form, "title": ("Edit " if card else "New ")+"card",
         "editing": bool(card), "card_form": True, "deck": deck, "nav": "decks"})
 
 
@@ -280,7 +280,7 @@ def csv_import(request, deck_id):
             if upload.size > 5*1024*1024:
                 raise ValidationError("CSV imports are limited to 5 MB.")
             created, skipped = authoring.import_csv(deck, upload.read())
-            messages.success(request, f"{created} sources created; {skipped} duplicates skipped. Vocabulary details and examples prepare separately.")
+            messages.success(request, f"{created} sources created; {skipped} duplicates skipped. Card details and examples prepare separately.")
             return redirect("deck", deck.pk)
         except ValidationError as e:
             form.add_error(None, e)

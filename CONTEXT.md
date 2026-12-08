@@ -1,17 +1,11 @@
 # Vocab-Learn
 
-Vocabulary learning through authored and vocabulary-focused cards, spoken answers, and spaced repetition.
+Language learning through authored cards, spoken answers, and spaced repetition.
 
 ## Language
 
-**Generic Card**:
-An authored learning card with a question, one reference answer, and an explanation; the question may contain zero or more cloze blanks. Its content is not used to derive vocabulary-specific questions or features.
-
-**Cloze Card**:
-A Generic Card with one or more blanks in its Markdown question. Distinct authored cards remain separate learning units, including cards that target the same vocabulary in different contexts.
-
-**Vocabulary Card**:
-A vocabulary-focused learning card containing a target expression, a Learner Definition, Pronunciations, Close Synonyms, a Target Language, and a Native Language. Recognition and Production are alternative ways to review the same card.
+**Card**:
+An authored learning card containing a target expression, a Learner Definition, Pronunciations, Close Synonyms, a Target Language, and a Native Language. Distinct authored cards remain separate learning units, including cards that target the same vocabulary in different contexts. Recognition and Production are alternative ways to review the same card.
 
 **Learner Definition**:
 A simple target-language explanation of the card's intended sense, supplied by the learner or prepared automatically. It remains stable across example changes and does not include pronunciation or synonym lists.
@@ -22,7 +16,7 @@ Labelled IPA readings of the target expression, including variety and word-class
 **Close Synonyms**:
 Target-language expressions near the selected sense, offered as supporting study material. An explicit absence of suitable synonyms differs from information that has not been supplied.
 
-**Vocabulary Completion**:
+**Card Completion**:
 Preparation of a new card's missing teaching definition, pronunciation and close synonyms. A supplied definition establishes the intended meaning; an omitted definition calls for one broadly useful learner sense.
 
 **Target Language**:
@@ -32,10 +26,10 @@ The language of the expression being learned and of the response expected during
 The learner's selected language for explaining the expression's meaning during Recognition and for the context shown during Production.
 
 **Recognition**:
-A Vocabulary Card review that presents a target-language context and asks for the highlighted expression's meaning in the native language.
+A card review that presents a target-language context and asks for the highlighted expression's meaning in the native language.
 
 **Production**:
-A Vocabulary Card review that presents a native-language context and asks for the corresponding target-language expression.
+A card review that presents a native-language context and asks for the corresponding target-language expression.
 
 **Example Pair**:
 Aligned target-language and native-language sentences expressing the same situation, with corresponding expressions identified for review.
@@ -50,22 +44,19 @@ The model role that performs the Example Quality Review, configured independentl
 A saved version of an Example Pair, its selected expression occurrences and its generation provenance used by a review, distinct from the vocabulary being learned. It has no separately generated definition or native reference-answer paragraph.
 
 **Example Rotation**:
-Replacement of a Vocabulary Card's current Example Pair while preserving its learning progress and historical reviews.
+Replacement of a card's current Example Pair while preserving its learning progress and historical reviews.
 
 **Review Direction**:
-The selected Recognition or Production form of a Vocabulary Card, determining the displayed cue and requested response. Normal A/B/C retain it; Forgot retains it through its third consecutive complete-recall success. A D/E resulting in Normal completes the current direction stage and advances the balanced sequence, without separate direction-level memory or scheduling.
-
-**Reference Answer**:
-For a Generic Card, the author's single plaintext benchmark response for the whole card, covering all its blanks when present. It can contain words, phrases, or short sentences; other formulations are assessed by the AI judge rather than enumerated as accepted variants.
+The selected Recognition or Production form of a card, determining the displayed cue and requested response. Normal A/B/C retain it; Forgot retains it through its third consecutive complete-recall success. A D/E resulting in Normal completes the current direction stage and advances the balanced sequence, without separate direction-level memory or scheduling.
 
 **Card Progress**:
-One user's accumulated learning status for one Generic or Vocabulary Card, independent of other cards with the same target vocabulary. A Vocabulary Card shares this progress across its review directions.
+One user's accumulated learning status for one card, independent of other cards with the same target vocabulary. A card shares this progress across its review directions.
 
 **Attempt Feedback**:
 The assessment of one interaction with a card, distinct from the user's long-term learning progress.
 
 **Complete Recall**:
-Fulfillment of the current review goal: a conventional equivalent lexical meaning during Recognition or the required target expression/content during Production and Generic review. Recognition does not require expanding a correct equivalent word into an exhaustive definition.
+Fulfillment of the current review goal: a conventional equivalent lexical meaning during Recognition or the required target expression during Production. Recognition does not require expanding a correct equivalent word into an exhaustive definition.
 
 **Partial Recall**:
 Retrieval that establishes relevant meaning but leaves the current review goal incomplete, including a suitable substitute for a required target expression.
@@ -101,7 +92,7 @@ Ongoing study that resumes an unfinished question or selects an eligible card wh
 A time-limited pause in a card's availability for practice, preserving its spaced repetition progress and historical reviews.
 
 **Spoken Answer**:
-One spoken response to the whole card, supplied through Speak and addressing all blanks when present. It can contain words, phrases, or sentences.
+One spoken response to the whole card, supplied through Speak. It can contain words, phrases, or sentences.
 
 **Answer Submission**:
 A spoken answer committed for assessment. The submitted recording stays fixed after the reference answer becomes visible.

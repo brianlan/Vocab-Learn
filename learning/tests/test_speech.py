@@ -45,7 +45,7 @@ class SpeechTests(TestCase):
         self.deck = Deck.objects.create(owner=self.user, name="Speech")
         self.output = io.StringIO()
 
-    def vocabulary(self, **overrides):
+    def card(self, **overrides):
         return authoring.save_card(self.deck, {**VOCAB, **overrides})
 
     def ready(self, card):
@@ -108,7 +108,7 @@ class SpeechTests(TestCase):
     # --- Pair-save enqueue coverage -----------------------------------------------------------
 
     def test_initial_correction_and_rotation_saves_queue_both_sides_once(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         target, native = self.clip(card, "target"), self.clip(card, "native")
         self.assertEqual((target.language, native.language), ("English", "Chinese"))
         self.assertEqual(target.state, "queued")
@@ -126,7 +126,7 @@ class SpeechTests(TestCase):
         self.assertEqual(SpeechClip.objects.count(), 6)
 
     def test_rejected_and_rolled_back_saves_leave_no_speech_tasks(self):
-        card = self.vocabulary()
+        card = self.card()
         job = card.generation_jobs.get(mode="initial")
         job.state = "processing"; job.started_at = timezone.now(); job.deadline = job.started_at+timedelta(seconds=300); job.save()
         # Rejected execution: a stale claim persists nothing.
@@ -143,7 +143,7 @@ class SpeechTests(TestCase):
     # --- Worker synthesis ---------------------------------------------------------------------
 
     def test_success_publishes_private_clip_with_secret_free_provenance(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         target = self.run_speech("target", [minimax_response(b"target-audio")])
         self.assertEqual(target.state, "done")
         path = settings.TTS_DIR/target.file
@@ -158,7 +158,7 @@ class SpeechTests(TestCase):
         self.assertNotIn("native", work.available_speech(card.active_pair.pk))
 
     def test_request_body_pins_voice_model_and_encoding(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         bodies = []
         def record(request, **kwargs):
             bodies.append(kwargs["json"])
@@ -174,7 +174,7 @@ class SpeechTests(TestCase):
         self.assertEqual(body["text"], card.active_pair.native_sentence)
 
     def test_malformed_and_one_side_failures_stay_isolated(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         # Malformed: not-completed status is rejected before any file is written.
         target = self.run_speech("target", [{"data": {"audio": b"x".hex(), "status": 1}}])
         self.assertEqual(target.state, "failed")
@@ -189,7 +189,7 @@ class SpeechTests(TestCase):
         self.assertEqual((unkeyed.error_category, unkeyed.retryable), ("configuration", False))
 
     def test_expired_execution_budget_fails_before_dispatch(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         pk, claim = self.processing("target")
         SpeechClip.objects.filter(pk=pk).update(deadline=timezone.now()-timedelta(seconds=1))
         called = []
@@ -202,7 +202,7 @@ class SpeechTests(TestCase):
         self.assertFalse(called)
 
     def test_stale_publication_cannot_replace_a_newer_clip(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         pk, claim = self.processing("target")
         # An explicit retry rotated the claim before the stale execution finished.
         SpeechClip.objects.filter(pk=pk).update(claim=uuid.uuid4())
@@ -212,7 +212,7 @@ class SpeechTests(TestCase):
         self.assertFalse(list(settings.TTS_DIR.glob(f"{pk}.{claim.hex}.mp3")))
 
     def test_explicit_retry_applies_changed_profile(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         failed = self.run_speech("target", [StageError("SPEECH", "rejected", "provider")])
         self.assertEqual(failed.execution, 1)
         call_command("queue_example_speech", self.user.username, stdout=self.output)
@@ -225,7 +225,7 @@ class SpeechTests(TestCase):
         self.assertEqual(other.provenance["voice"], "Chinese (Mandarin)_Other")
 
     def test_spoken_assessment_is_claimable_while_speech_is_stalled(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         work.claim_speech()  # a stalled speech execution occupies its dedicated slot
         p = review.next_question(self.user, self.deck)
         review.submit(p, "speak", 2)
@@ -235,9 +235,9 @@ class SpeechTests(TestCase):
     # --- Backfill command ---------------------------------------------------------------------
 
     def test_backfill_command_previews_queues_and_coalesces(self):
-        done = self.ready(self.vocabulary())
-        missing = self.ready(self.vocabulary(word="missing"))
-        broken = self.ready(self.vocabulary(word="broken"))
+        done = self.ready(self.card())
+        missing = self.ready(self.card(word="missing"))
+        broken = self.ready(self.card(word="broken"))
         missing.active_pair.speech_clips.all().delete()
         SpeechClip.objects.filter(pk=self.clip(broken, "target").pk).update(
             state="failed", error="boom", error_category="provider", retryable=True)
@@ -260,7 +260,7 @@ class SpeechTests(TestCase):
     # --- Retention and cleanup ----------------------------------------------------------------
 
     def test_cleanup_keeps_referenced_and_retires_abandoned_clips(self):
-        active = self.ready(self.vocabulary())
+        active = self.ready(self.card())
         # An older pinned cue keeps its clips.
         p = review.next_question(self.user, self.deck)
         work.save_corrected_pair(active.pk, active.source_version, active.active_pair_id, PAIR, {"model": "op"})
@@ -268,13 +268,13 @@ class SpeechTests(TestCase):
         self.assertEqual(active.cue_pair_id, p.snapshot["pair_id"])
         pinned = SpeechClip.objects.get(pair_id=p.snapshot["pair_id"], side="target")
         # A superseded rotation candidate loses its reference; the grace starts, nothing retires yet.
-        card = self.ready(self.vocabulary(word="rotation"))
+        card = self.ready(self.card(word="rotation"))
         candidate = self.rotate(card)
         self.assertTrue(work.speech_referenced(candidate))
         Card.objects.filter(pk=card.pk).update(rotation_token=None)  # superseded before adoption
         self.assertFalse(work.speech_referenced(candidate))
         # An archived card keeps its clips; restore changes nothing.
-        archived = self.ready(self.vocabulary(word="archived"))
+        archived = self.ready(self.card(word="archived"))
         authoring.archive_card(archived, True)
         orphan = settings.TTS_DIR/"stray.mp3"; orphan.write_bytes(b"nobody")
         stale = orphan.stat().st_mtime-90000
@@ -306,7 +306,7 @@ class SpeechTests(TestCase):
         self.assertTrue(SpeechClip.objects.filter(pair=archived.active_pair, side="native").exists())
 
     def test_cleanup_respects_the_retention_boundary(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         clip = self.run_speech("target", [minimax_response()])
         Card.objects.filter(pk=card.pk).update(active_pair=None)  # abandon the revision
         self.assertFalse(work.speech_referenced(card.active_pair))
@@ -323,7 +323,7 @@ class SpeechTests(TestCase):
         self.assertFalse((settings.TTS_DIR/clip.file).exists())
 
     def test_a_returning_reference_clears_the_inactivity_grace(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         clip = self.run_speech("target", [minimax_response()])
         Card.objects.filter(pk=card.pk).update(active_pair=None)
         work.cleanup_speech()  # the reference is gone: the grace begins
@@ -336,7 +336,7 @@ class SpeechTests(TestCase):
     # --- Publication eligibility guards -------------------------------------------------------
 
     def test_publication_rejects_sides_that_lost_eligibility_during_dispatch(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         pk, claim = self.processing("target")
         SpeechClip.objects.filter(pk=pk).update(deadline=timezone.now()-timedelta(seconds=1))
         work.publish_speech(pk, claim, b"late-audio")  # the budget expired during synthesis
@@ -345,7 +345,7 @@ class SpeechTests(TestCase):
         self.assertNotIn("target", work.available_speech(card.active_pair.pk))
         self.assertFalse((settings.TTS_DIR/f"{pk}.{claim.hex}.mp3").exists())
 
-        lost = self.ready(self.vocabulary(word="lost"))
+        lost = self.ready(self.card(word="lost"))
         pk, claim = self.processing("target")
         Card.objects.filter(pk=lost.pk).update(active_pair=None)  # the last reference disappears mid-call
         work.publish_speech(pk, claim, b"orphan-audio")
@@ -355,7 +355,7 @@ class SpeechTests(TestCase):
         self.assertFalse((settings.TTS_DIR/f"{pk}.{claim.hex}.mp3").exists())
 
     def test_a_directory_sync_failure_fails_the_side_without_publishing(self):
-        card = self.ready(self.vocabulary())
+        card = self.ready(self.card())
         original = os.fsync
         calls = []
         def flaky(fd):
@@ -373,7 +373,7 @@ class SpeechTests(TestCase):
     # --- Configuration defaults ---------------------------------------------------------------
 
     def test_empty_model_configuration_resolves_the_documented_default(self):
-        self.ready(self.vocabulary())
+        self.ready(self.card())
         with patch.dict(os.environ, {"SPEECH_MODEL": ""}):
             self.assertEqual(providers.profile("SPEECH").model, "speech-2.8-turbo")
         with patch.dict(os.environ, {"SPEECH_MODEL": "speech-alt"}):

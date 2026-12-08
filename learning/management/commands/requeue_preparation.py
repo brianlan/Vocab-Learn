@@ -29,4 +29,4 @@ class Command(BaseCommand):
         if options["dry_run"]:
             return
         requeued = sum(work.retry_generation(job).state == "queued" for job in jobs)
-        self.stdout.write(f"Requeued {requeued} tasks. The worker will complete vocabulary details and examples as capacity becomes available.")
+        self.stdout.write(f"Requeued {requeued} tasks. The worker will complete card details and examples as capacity becomes available.")

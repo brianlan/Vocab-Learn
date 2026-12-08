@@ -7,7 +7,7 @@ from learning.models import AuthoringKey
 
 
 class Command(BaseCommand):
-    help = "Create, list or revoke a learner's Vocabulary API keys. New secrets are shown once."
+    help = "Create, list or revoke a learner's API keys. New secrets are shown once."
 
     def add_arguments(self, parser):
         parser.add_argument("operation", choices=["create", "list", "revoke"])

@@ -2,11 +2,11 @@
 
 The [V1 Development Specification](../specs/v1.md) defines the current import, identity, rendering and learning rules. The schema is implemented in the application's private-deck CSV importer; these files provide ready-to-import sources.
 
-## Vocabulary Cards
+## Card sources
 
-[vocabulary-cards.csv](vocabulary-cards.csv) contains the original four-column sources. In the development creation increment,
+[cards.csv](cards.csv) contains the four-column sources. In the development creation increment,
 the required columns are `word`, `native_language`, and `target_language`; `explanation` is optional and header order may vary.
-[vocabulary-auto.csv](vocabulary-auto.csv) demonstrates word-only content with explicit languages. Omit the explanation column
+[cards-auto.csv](cards-auto.csv) demonstrates word-only content with explicit languages. Omit the explanation column
 or leave individual cells blank for automatic learner-definition, pronunciation and synonym preparation. Supply an explanation
 to specify an intended meaning; it supports the same Markdown profile and is preserved. The application prepares example pairs
 after the teaching details are complete. Production gains these capabilities only after a separately requested release.
@@ -27,4 +27,4 @@ Arbitrary authored HTML is escaped, unsafe links are inactive, and images displa
 Preserve meaningful Markdown indentation and original source; do not strip content while checking whether it is empty.
 Validate the complete batch before writing, report CSV record numbers on failure, and skip duplicates without overwriting existing cards.
 
-These examples illustrate English-to-Chinese, English-to-Spanish, and Spanish-to-Chinese vocabulary sources. Valid sources persist before asynchronous completion and example preparation. The [acceptance record](../implementation/v1-acceptance.md) documents the original import, generation and language paths; the [creation increment](../specs/vocabulary-creation.md) owns the new behavior.
+These examples illustrate English-to-Chinese, English-to-Spanish, and Spanish-to-Chinese sources. Valid sources persist before asynchronous completion and example preparation. The [acceptance record](../implementation/v1-acceptance.md) documents the original import, generation and language paths; the [creation increment](../specs/vocabulary-creation.md) owns the new behavior.

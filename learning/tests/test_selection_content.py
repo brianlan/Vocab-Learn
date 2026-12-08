@@ -28,7 +28,7 @@ class SelectionContentTests(TestCase):
         self.user = get_user_model().objects.create_user("content-learner")
         self.client.force_login(self.user)
 
-    def vocabulary(self, target, native, direction, *, generated=False):
+    def card(self, target, native, direction, *, generated=False):
         deck = Deck.objects.create(owner=self.user, name=f"{target}/{native}/{direction}")
         word = "hiddenreference" if target == "English" else "referenciaoculta"
         card = authoring.save_card(deck, {"word": word, "explanation": "Private teaching definition.",
@@ -51,7 +51,7 @@ class SelectionContentTests(TestCase):
         for target, native in sorted(authoring.LANGUAGE_PAIRS):
             for direction in ["recognition", "production"]:
                 with self.subTest(target=target, native=native, direction=direction):
-                    card, p = self.vocabulary(target, native, direction)
+                    card, p = self.card(target, native, direction)
                     frozen = p.snapshot.copy()
                     response = self.client.get(reverse("presentation", args=[p.pk]))
                     self.assertEqual(response.status_code, 200)
@@ -68,7 +68,7 @@ class SelectionContentTests(TestCase):
                     self.assertEqual(p.snapshot, frozen)
 
     def test_legacy_unknown_language_is_not_inferred_from_live_card_or_expected_response(self):
-        card, p = self.vocabulary("English", "Chinese", "production")
+        card, p = self.card("English", "Chinese", "production")
         p.snapshot.pop("target_language")
         p.snapshot.pop("native_language")
         p.save(update_fields=["snapshot"])
@@ -81,7 +81,7 @@ class SelectionContentTests(TestCase):
     def test_detail_and_dynamic_back_keep_target_and_native_regions_distinct(self):
         for generated in [False, True]:
             with self.subTest(generated=generated):
-                card, p = self.vocabulary("English", "Chinese", "production", generated=generated)
+                card, p = self.card("English", "Chinese", "production", generated=generated)
                 language = "English" if generated else ""
                 response = self.client.get(reverse("card", args=[card.pk]))
                 self.assertEqual(Regions(response.content.decode()).languages, ["English", "English", "Chinese", language])

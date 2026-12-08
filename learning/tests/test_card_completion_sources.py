@@ -91,9 +91,9 @@ class CompletionSourceTests(TestCase):
 
     def manifest(self):
         path = Path(self.folder.name) / "reviewed.json"
-        call_command("vocabulary_fields", "export", str(path), stdout=io.StringIO())
+        call_command("card_fields", "export", str(path), stdout=io.StringIO())
         plan = json.loads(path.read_text())
-        call_command("vocabulary_fields", "apply", str(path), stdout=io.StringIO())
+        call_command("card_fields", "apply", str(path), stdout=io.StringIO())
         return plan
 
     def test_unclosed_completion_formatting_clear_and_recompletion(self):
@@ -470,7 +470,7 @@ class CompletionRecoveryTests(TransactionTestCase):
         before = snapshot()
         with tempfile.TemporaryDirectory() as folder:
             ordinary = Path(folder) / "ordinary.json"
-            call_command("vocabulary_fields", "export", str(ordinary), stdout=io.StringIO())
+            call_command("card_fields", "export", str(ordinary), stdout=io.StringIO())
             self.assertEqual(json.loads(ordinary.read_text())["cards"], [])
             try:
                 # 0016 is irreversible, so the legacy-upgrade state is emulated at the data level:
@@ -479,12 +479,12 @@ class CompletionRecoveryTests(TransactionTestCase):
                 card.definition, card.pronunciations, card.synonyms = None, [], None
                 card.save(update_fields=["definition", "pronunciations", "synonyms"])
                 path = Path(folder) / "fresh.json"
-                call_command("vocabulary_fields", "export", str(path), stdout=io.StringIO())
+                call_command("card_fields", "export", str(path), stdout=io.StringIO())
                 fields = json.loads(path.read_text())["cards"][0]["fields"]
                 self.assertEqual(fields, expected)
-                call_command("vocabulary_fields", "apply", str(path), stdout=io.StringIO())
+                call_command("card_fields", "apply", str(path), stdout=io.StringIO())
                 self.assertEqual(snapshot(), before)
-                call_command("vocabulary_fields", "apply", str(path), stdout=io.StringIO())
+                call_command("card_fields", "apply", str(path), stdout=io.StringIO())
                 self.assertEqual(snapshot(), before)
             finally:
                 card.refresh_from_db()

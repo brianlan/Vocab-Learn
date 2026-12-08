@@ -15,7 +15,7 @@ import httpx
 from .audio_prompts import VERSION as AUDIO_PROMPT_VERSION, assessment_prompt
 
 TASK_LABELS = {"AUDIO_ASSESS": "Audio assessment", "GENERATOR": "Example preparation",
-               "DEFINITION": "Vocabulary completion", "EXAMPLE_REVIEWER": "Example review",
+               "DEFINITION": "Card completion", "EXAMPLE_REVIEWER": "Example review",
                "SPEECH": "Speech synthesis", "ILLUSTRATION": "Illustration renderer",
                "ILLUSTRATION_CAPTION": "Illustration caption writer"}
 ILLUSTRATION_DEFAULT_MODEL = "black-forest-labs/flux-3-image-klein"
@@ -412,9 +412,9 @@ def define(source, p=None):
     if isinstance(result.get("needs_clarification"), str) and result["needs_clarification"].strip():
         raise StageError("DEFINITION", "Please clarify this expression or supply its intended meaning. " + result["needs_clarification"].strip()[:180], "content")
     if set(result) != set(wanted):
-        raise StageError("DEFINITION", "Vocabulary completion did not return the requested teaching details.")
+        raise StageError("DEFINITION", "Card completion did not return the requested teaching details.")
     if "explanation" in result and (not isinstance(result["explanation"], str) or not result["explanation"].strip() or len(result["explanation"]) > 6000):
-        raise StageError("DEFINITION", "Vocabulary completion returned an invalid definition.")
+        raise StageError("DEFINITION", "Card completion returned an invalid definition.")
     if "pronunciations" in result:
         readings = result["pronunciations"]
         variety = "US" if source["target_language"] == "English" else "Spain"
@@ -423,13 +423,13 @@ def define(source, p=None):
                 reading["variety"] != variety or not isinstance(reading["label"], str) or len(reading["label"]) > 120 or
                 not isinstance(reading["ipa"], str) or not re.fullmatch(r"/[^/\n]{1,2000}/", reading["ipa"])
                 for reading in readings)):
-            raise StageError("DEFINITION", "Vocabulary completion returned invalid pronunciation details.")
+            raise StageError("DEFINITION", "Card completion returned invalid pronunciation details.")
     if "synonyms" in result and (not isinstance(result["synonyms"], list) or len(result["synonyms"]) > 8 or
             any(not isinstance(item, str) or not item.strip() or len(item) > 1000 for item in result["synonyms"])):
-        raise StageError("DEFINITION", "Vocabulary completion returned an invalid synonym list.")
+        raise StageError("DEFINITION", "Card completion returned an invalid synonym list.")
     details = {**supplied, **result}
     if lexical.missing(details):
-        raise StageError("DEFINITION", "Vocabulary completion left teaching details incomplete.")
+        raise StageError("DEFINITION", "Card completion left teaching details incomplete.")
     return details, {**p.metadata(), "requested_fields": wanted, "origin": "generated", "fields": result}
 
 

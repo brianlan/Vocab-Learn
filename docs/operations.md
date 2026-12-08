@@ -49,12 +49,12 @@ Local commands read the process environment; they do not automatically source `.
 
 Migration `0007_retain_incomplete_directions` restores cleared direction locks for existing incomplete Vocabulary reviews and Forgot reinforcement. Stop web/worker during upgrade. It restores the latest current-source scored direction against the current active example pair; already held questions remain fixed. It changes only direction index/cue fields, preserving due, memory, collection/streak, counts and history. Reversing this migration retains the restored locks; use a matching cold backup/image for an exact rollback.
 
-The worker is required for spoken assessment and Vocabulary preparation. Sources and submissions persist if it stops. Generation waits durably in Queued without an execution deadline; claiming starts its 300-second execution budget. The web exposes expired Generating work for explicit retry. Spoken assessments retain a 15-second budget measured from browser Stop & check: the server anchors its timer before any body-consuming middleware and stores the execution deadline as that anchor plus the total budget, so transfer, parsing, staging and any database lock wait each count against the absolute deadline exactly once; the browser keeps timeout/recovery visible once overdue even if an upload or response stalls, and obsolete legacy nonterminal attempts are invalidated (explicit Retry re-enters) on the shared expiry/status/claim/startup paths. Opening Practice does not silently retry uncertain paid calls.
+The worker is required for spoken assessment and card preparation. Sources and submissions persist if it stops. Generation waits durably in Queued without an execution deadline; claiming starts its 300-second execution budget. The web exposes expired Generating work for explicit retry. Spoken assessments retain a 15-second budget measured from browser Stop & check: the server anchors its timer before any body-consuming middleware and stores the execution deadline as that anchor plus the total budget, so transfer, parsing, staging and any database lock wait each count against the absolute deadline exactly once; the browser keeps timeout/recovery visible once overdue even if an upload or response stalls, and obsolete legacy nonterminal attempts are invalidated (explicit Retry re-enters) on the shared expiry/status/claim/startup paths. Opening Practice does not silently retry uncertain paid calls.
 
 Migration `0008_example_highlight_positions` adds and backfills the selected positions for saved example pairs. Stop web/worker for the upgrade. Original sentence/highlight strings, progress, schedules, direction locks and frozen history are preserved. Existing failed tasks require explicit Retry; migration does not call a model or retry them. Use a matching cold backup/image for an exact rollback.
 
 Migration `0010_structured_vocabulary_details` adds three Vocabulary teaching properties. It does not rewrite sources
-or backfill content automatically. Apply the reviewed [field extraction](#vocabulary-field-extraction) separately.
+or backfill content automatically. Apply the reviewed [field extraction](#card-field-extraction) separately.
 
 Migration 0011 adds learner preferences only. Existing accounts use enabled/English→Chinese defaults without a backfill;
 their own Settings save creates the row. Cards, schedules, examples, jobs and frozen history are untouched. This is a
@@ -150,7 +150,7 @@ destination, not cards or account preferences. Reload to refresh active Deck cho
 explicit `GENERATOR_API_KEY`; review defaults to MiniMax `MiniMax-M3.1-Flash` (`EXAMPLE_REVIEWER_PROTOCOL=minimax`,
 budget as `max_completion_tokens`, thinking `{"type":"adaptive"}`). Both chat roles send `GENERATOR_REASONING_EFFORT=max`
 and `EXAMPLE_REVIEWER_REASONING_EFFORT=max`. The shared MiniMax key is offered only to tasks whose endpoint is the native
-MiniMax origin and never to audio assessment origins. `DEFINITION_*` controls new Vocabulary teaching-detail completion,
+MiniMax origin and never to audio assessment origins. `DEFINITION_*` controls new card teaching-detail completion,
 separately from example generation. The full settings/defaults are in `.env.example` and the
 [creation increment](specs/vocabulary-creation.md). These new creation capabilities are development-only until a
 production release.
@@ -230,9 +230,9 @@ Queued/new executions use settings at dispatch; already dispatched calls retain 
 
 ### Import and daily learning
 
-Create a private deck, then add a Vocabulary Card or use Import CSV. [Samples and authoring syntax](examples/README.md) describe the exact schemas. Import is limited to 5 MB/10,000 source records and is all-or-nothing on validation failure; duplicates are skipped without overwriting/restoring them. Vocabulary explanations may be omitted; missing definitions, pronunciation and close synonyms prepare before examples. Sources become study-ready only after valid paired examples are saved. Refresh their detail page for preparation status; failures expose Retry. A completed definition survives an example-stage retry. After a Vocabulary card is Ready, its detail page offers **Regenerate examples** to request another pair without editing the source; see [Correcting older Ready examples](#correcting-older-ready-examples).
+Create a private deck, then add a card or use Import CSV. [Samples and authoring syntax](examples/README.md) describe the exact schemas. Import is limited to 5 MB/10,000 source records and is all-or-nothing on validation failure; duplicates are skipped without overwriting/restoring them. Explanations may be omitted; missing definitions, pronunciation and close synonyms prepare before examples. Sources become study-ready only after valid paired examples are saved. Refresh their detail page for preparation status; failures expose Retry. A completed definition survives an example-stage retry. After a card is Ready, its detail page offers **Regenerate examples** to request another pair without editing the source; see [Correcting older Ready examples](#correcting-older-ready-examples).
 
-### Vocabulary field extraction
+### Card field extraction
 
 The [field specification](specs/vocabulary-fields.md) owns the structured representation and preservation guarantees.
 These commands target the development project. A production release remains separately authorized and must use its
@@ -241,11 +241,11 @@ live database and a current matching cold backup. Do not copy a development data
 After migration 0010, export a plan, copy it to an ignored private directory for review, then apply that same plan:
 
 ```sh
-docker compose exec web python manage.py vocabulary_fields export /data/migrations/vocabulary-fields.json
+docker compose exec web python manage.py card_fields export /data/migrations/vocabulary-fields.json
 mkdir -m 700 -p var/exports/vocabulary-fields
 docker compose cp web:/data/migrations/vocabulary-fields.json var/exports/vocabulary-fields/reviewed.json
 # Review the private JSON before running the following command.
-docker compose exec -T web python manage.py vocabulary_fields apply /dev/stdin < var/exports/vocabulary-fields/reviewed.json
+docker compose exec -T web python manage.py card_fields apply /dev/stdin < var/exports/vocabulary-fields/reviewed.json
 ```
 
 The plan copies available definition, pronunciation and synonym information without model calls. Unknown synonyms stay
@@ -262,24 +262,24 @@ and matching backups for older revisions whose source and provenance never recor
 Frozen historical reviews keep their original content. See the [acceptance record](implementation/vocabulary-fields-acceptance.md)
 for the executed development and production-copy rehearsal.
 
-### Vocabulary HTTP creation
+### Card HTTP creation
 
 Create a user-bound application key from the deployer's terminal. Its secret appears once; keep it private.
 These commands run in the local development project until this increment is released to production.
 Password changes do not rotate application keys; revoke keys explicitly when replacing automation access.
 
 ```sh
-docker compose exec web python manage.py vocabulary_api_key create torran --name "My script"
-docker compose exec web python manage.py vocabulary_api_key list torran
-docker compose exec web python manage.py vocabulary_api_key revoke torran --id KEY_ID
+docker compose exec web python manage.py api_key create torran --name "My script"
+docker compose exec web python manage.py api_key list torran
+docker compose exec web python manage.py api_key revoke torran --id KEY_ID
 ```
 
-Put the secret in `VOCABULARY_API_KEY` in the caller's environment and use an existing owned deck ID.
+Put the secret in `CARD_API_KEY` in the caller's environment and use an existing owned deck ID.
 For local development:
 
 ```sh
-curl --fail-with-body http://127.0.0.1:8766/api/v1/decks/6/vocabulary-cards/ \
-  -H "Authorization: Bearer $VOCABULARY_API_KEY" \
+curl --fail-with-body http://127.0.0.1:8766/api/v1/decks/6/cards/ \
+  -H "Authorization: Bearer $CARD_API_KEY" \
   -H 'Content-Type: application/json' \
   --data '{"word":"absorb","target_language":"English","native_language":"Chinese"}'
 ```
@@ -294,8 +294,8 @@ Python callers can use the already-installed HTTP client:
 import os
 import httpx
 
-headers = {"Authorization": "Bearer " + os.environ["VOCABULARY_API_KEY"]}
-response = httpx.post("http://127.0.0.1:8766/api/v1/decks/6/vocabulary-cards/", headers=headers,
+headers = {"Authorization": "Bearer " + os.environ["CARD_API_KEY"]}
+response = httpx.post("http://127.0.0.1:8766/api/v1/decks/6/cards/", headers=headers,
                       json={"word": "absorb", "target_language": "English", "native_language": "Chinese"})
 response.raise_for_status()
 card = response.json()
@@ -315,7 +315,7 @@ Skip and a confirmed unassessed exit set the card aside for 30 minutes across vi
 
 Speak records the whole answer. Cancel is available before submission, including pending microphone permission. Stop & check fixes the complete recording before reference reveal and starts the 15-second budget; the server anchors the execution deadline to the request before the body-consuming middleware as the anchor plus the total budget — transfer, parsing, staging and any database lock wait count against that absolute deadline exactly once, so lock waiting cannot extend it. Read the back while processing; once the execution is overdue, recovery (Check submission, same-input Retry, unassessed exit) stays visible even when an upload or response stalls (the browser aborts stalled requests at ten seconds and keeps the outcome unconfirmed), and a service error permits the same paths earlier. Typed transcript changes and replacement recordings after reveal cannot affect the score. Upgrading deploys a migration that conservatively invalidates pending spoken attempts from before the request-anchored budget; receipt, audio and history are preserved and only explicit Retry re-enters.
 
-Vocabulary backs show the authored target and original explanation. Recognition accepts concise equivalent meanings such as 吸收 for absorb; a correct word does not have to expand every property in its definition. Production still requires the target expression for complete recall. Generated example pairs contain sentences and minimal highlights only, with no separate translated definition.
+Card backs show the authored target and original explanation. Recognition accepts concise equivalent meanings such as 吸收 for absorb; a correct word does not have to expand every property in its definition. Production still requires the target expression for complete recall. Generated example pairs contain sentences and minimal highlights only, with no separate translated definition.
 
 ### Initial D review intervals
 
@@ -354,12 +354,12 @@ Not-ready cards, archived sources and other users are excluded; this command doe
 
 FSRS memory/due, collection, streak, review counts, direction position and historical grades stay intact. An unfinished question or fixed/failed submission in any scope keeps its original pair; the correction takes effect at a later safe presentation boundary. Obsolete rotation work is cancelled. Run this command separately from the cold-backup maintenance window.
 
-Learners can request their own replacement pair from a Ready Vocabulary card's detail page with **Regenerate examples**.
+Learners can request their own replacement pair from a Ready card's detail page with **Regenerate examples**.
 It uses the same generation-plus-review pipeline and the same preservation guarantees, applies the new pair automatically
 on success, and offers an explicit retry on failure. Unlike this deployer command, a learner request leaves automatic
 rotation intent and pending jobs untouched, so a later qualifying Quick recall can still replace the manual pair normally.
 
-### Vocabulary sentence speech
+### Sentence speech
 
 Every saved Example Pair revision (initial preparation, a source edit re-run, automatic rotation, a learner regeneration
 and an operator correction) durably queues one synthesis task per sentence side. Text becomes Ready immediately; each
@@ -390,7 +390,7 @@ The preview writes nothing and calls nothing. Queueing affects only missing or f
 completed work, and coalesces repeated runs. A failed side stays failed with its recorded category; rerun the command
 to retry it with the current profile.
 
-### Vocabulary example illustrations
+### Example illustrations
 
 When `ILLUSTRATION_ENDPOINT` is set, each saved Example Pair revision durably queues one illustration. That includes
 initial preparation, a source edit re-run, automatic rotation, learner regeneration and operator correction. Both
@@ -607,7 +607,7 @@ docker compose exec web python manage.py check --deploy
 
 Tests use a separate file-backed SQLite test database. They include real competing database connections, whole-stage timeout behavior, and supervisor recovery after a stalled provider or conversion child. Fake outputs test application rules, not linguistic accuracy.
 
-`tests/browser_smoke.py` exercises a dedicated account against a running server using a supplied synthetic WAV and Chromium executable. It creates/archives its own Vocabulary QA decks and can make paid calls to configured audio-assessment/Generator providers while waiting for card preparation. The supported verification is the **isolated loopback run**: point every provider task endpoint (`GENERATOR_ENDPOINT`, `DEFINITION_ENDPOINT`, `EXAMPLE_REVIEWER_ENDPOINT`, `SPEECH_ENDPOINT`, `AUDIO_ASSESS_ENDPOINT`) at local stubs with throwaway task keys and run the documented command against that local server; a single synthetic WAV cannot be assumed to match a randomized live cue, so live previews must not be assumed to score the recording correctly. Use isolated loopback providers for synthetic verification; this is not live-provider evidence. Supply a private JSON access file with `username`, `password` and `url`, and keep results private. HTTPS runs require OpenSSL on PATH to create an ephemeral certificate trusted only for the loopback fixture; the application certificate is still verified.
+`tests/browser_smoke.py` exercises a dedicated account against a running server using a supplied synthetic WAV and Chromium executable. It creates/archives its own QA decks and can make paid calls to configured audio-assessment/Generator providers while waiting for card preparation. The supported verification is the **isolated loopback run**: point every provider task endpoint (`GENERATOR_ENDPOINT`, `DEFINITION_ENDPOINT`, `EXAMPLE_REVIEWER_ENDPOINT`, `SPEECH_ENDPOINT`, `AUDIO_ASSESS_ENDPOINT`) at local stubs with throwaway task keys and run the documented command against that local server; a single synthetic WAV cannot be assumed to match a randomized live cue, so live previews must not be assumed to score the recording correctly. Use isolated loopback providers for synthetic verification; this is not live-provider evidence. Supply a private JSON access file with `username`, `password` and `url`, and keep results private. HTTPS runs require OpenSSL on PATH to create an ephemeral certificate trusted only for the loopback fixture; the application certificate is still verified.
 
 ```sh
 python tests/browser_smoke.py --access-file /private/access.json --audio /private/fixture.wav --chromium /path/to/chrome --output /private/browser-results
