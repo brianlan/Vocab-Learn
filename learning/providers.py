@@ -12,7 +12,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 import httpx
-from .audio_prompts import VERSION as AUDIO_PROMPT_VERSION, assessment_prompt
+from . import lexical
+from .audio_prompts import VERSION as AUDIO_PROMPT_VERSION, assessment_payload, assessment_prompt
 
 TASK_LABELS = {"AUDIO_ASSESS": "Audio assessment", "GENERATOR": "Example preparation",
                "DEFINITION": "Card completion", "EXAMPLE_REVIEWER": "Example review",
@@ -401,7 +402,6 @@ a correction and cannot support a claim that the learner misspelled the word. Ne
 
 
 def define(source, p=None):
-    from . import lexical
     supplied = {name: source.get(name, "" if name == "explanation" else None)
                 for name in ["explanation", "pronunciations", "synonyms"]}
     wanted = lexical.missing(supplied)
@@ -455,9 +455,10 @@ def validate_assessment(data, expected):
 
 def audio_assessment(snapshot, audio_path, p=None):
     """One audio-capable request returns validated answer units and profile provenance.
-    The snapshot arrives already projected to the grading allowlist (audio_prompts.assessment_payload)."""
+    The snapshot is projected to the grading allowlist before entering prompt or provider payloads."""
     p = p or profile("AUDIO_ASSESS")
     expected = [1]
+    payload = assessment_payload(snapshot)
     # Encoding and any transport read consume the remaining execution budget; the provider call
     # receives only what is left, and an exhausted window fails before any request is dispatched.
     started = time.monotonic()
@@ -467,8 +468,8 @@ def audio_assessment(snapshot, audio_path, p=None):
         raise StageError(p.task, f"{TASK_LABELS[p.task]} ran out of its execution window before the provider call. Continue unassessed or retry the fixed recording.", "timeout")
     # The configured API mode selects the request family; there is never a fallback to the other family.
     caller = respond if p.api_mode == "responses" else chat
-    data = caller(replace(p, timeout=remaining), assessment_prompt(snapshot),
-        {**snapshot, "expected_unit_ids": expected}, audio=audio)
+    data = caller(replace(p, timeout=remaining), assessment_prompt(payload),
+        {**payload, "expected_unit_ids": expected}, audio=audio)
     return validate_assessment(data, expected), p.metadata()
 
 

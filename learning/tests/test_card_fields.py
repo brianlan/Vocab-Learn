@@ -10,7 +10,6 @@ from django.core.management import call_command, CommandError
 from django.test import Client, TestCase
 from django.urls import reverse
 from learning import api, authoring, lexical, providers, review, work
-from learning import audio_prompts
 from learning.models import Card, Deck, ExamplePair, GenerationJob, Presentation, Attempt, ScoredReview
 from learning.rendering import render
 
@@ -382,7 +381,7 @@ class CardFieldsTests(TestCase):
         recording.write_bytes(b"RIFF")
         with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), \
                 patch("learning.providers.chat", return_value={"units": [{"id": 1, "outcome": "complete", "reason": "Test response."}]}) as chat:
-            providers.audio_assessment(audio_prompts.assessment_payload(frozen), recording, p)
+            providers.audio_assessment(frozen, recording, p)
         self.assertEqual(chat.call_args.args[2]["explanation"], CODE_DEFINITION)
 
     def test_legacy_export_apply_preserves_code_contents_without_synonyms(self):
