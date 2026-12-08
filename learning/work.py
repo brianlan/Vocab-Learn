@@ -10,13 +10,15 @@ from dataclasses import replace
 from datetime import timedelta
 from django.conf import settings
 from django.db import transaction, OperationalError
-from django.db.models import F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
 from . import providers, lexical
 from .models import Attempt, Card, ExampleIllustration, ExamplePair, GenerationJob, SpeechClip
 from .audio_prompts import assessment_payload
-from .review import TERMINAL, commit_grade, grade_units, valid_presentation, defer, adopt_corrected_cue
+from .revisions import speech_referenced
+from .authoring import identity
+from .review import TERMINAL, commit_grade, grade_units, valid_presentation, defer, adopt_corrected_cue, expire_attempt, exit_attempt
+from .illustrations import enqueue_illustration
 
 
 def remaining(deadline):
@@ -106,14 +108,6 @@ def cleanup_speech():
     for path in settings.TTS_DIR.glob("*.mp3*"):
         if path.is_file() and path.name not in known and path.stat().st_mtime < time.time()-86400:
             path.unlink(missing_ok=True)
-
-
-def speech_referenced(pair):
-    """Current references keep clips: the card's active pair, a pinned cue, and any completed
-    rotation candidate carrying the current source and rotation token. Archived decks count too."""
-    return (Card.objects.filter(Q(active_pair=pair) | Q(cue_pair=pair)).exists() or
-            GenerationJob.objects.filter(mode="rotation", state="done", result=pair,
-                token=F("card__rotation_token"), source_version=F("card__source_version")).exists())
 
 
 def enqueue_speech(pair, *, backfill=False):
@@ -331,7 +325,6 @@ def save_pair(job_id, claim, data, provenance):
         if job.mode == "initial":
             Card.objects.filter(pk=job.card_id).update(active_pair=pair, ready=True)
         enqueue_speech(pair)
-        from .illustrations import enqueue_illustration
         enqueue_illustration(pair)
     if pair is None:
         return None
@@ -358,14 +351,12 @@ def save_corrected_pair(card_id, source_version, previous_pair_id, data, provena
             state="cancelled", claim=uuid.uuid4())
     adopt_corrected_cue(card)
     enqueue_speech(pair)
-    from .illustrations import enqueue_illustration
     enqueue_illustration(pair)
     return pair
 
 
 @transaction.atomic
 def save_definition(job_id, claim, details, provenance):
-    from .authoring import identity
     job = GenerationJob.objects.select_related("card__deck").get(pk=job_id)
     if (job.state != "processing" or job.claim != claim or job.deadline <= timezone.now() or
             job.mode != "initial" or not current_generation(job, job.card)):
@@ -454,7 +445,6 @@ def retry_generation(job):
 
 @transaction.atomic
 def claim_work():
-    from .review import expire_attempt
     while True:
         now = timezone.now()
         job = Attempt.objects.filter(state="submitted", deadline__gt=now).order_by("submitted_at").first()
@@ -470,7 +460,6 @@ def claim_work():
             expire_attempt(job)
             continue  # the discarded attempt must not hide runnable work from a one-shot run
         if kind == "assessment":
-            from .review import exit_attempt, valid_presentation
             if not valid_presentation(job.presentation, job.submitted_at):
                 # A retired or superseded presentation must close unassessed instead of reaching the judge.
                 exit_attempt(job)
