@@ -43,8 +43,8 @@ def annual_review_activity(user, *, today):
         cursor -= timedelta(days=1)
     if cursor < first:  # an unbroken streak runs past the grid: count the exact earlier local days
         earlier = (ScoredReview.objects.filter(user=user, reviewed_at__lt=start)
-            .values_list("reviewed_at__date").annotate(count=Count("pk")).order_by("-reviewed_at__date"))
-        for day, _count in earlier:
+            .values_list("reviewed_at__date", flat=True).order_by("-reviewed_at__date").distinct())
+        for day in earlier:
             if day != cursor:
                 break
             streak += 1
