@@ -16,6 +16,8 @@ from .models import Card, SpeechClip, WordSpeech
 from .revisions import pair_referenced, word_referenced
 
 KINDS = {"sentence": SpeechClip, "word": WordSpeech}
+SKIP_MESSAGES = {"sentence": "The example is no longer referenced.",
+                 "word": "The word is no longer referenced."}
 
 
 def word_key(language, word):
@@ -34,7 +36,6 @@ def remaining(deadline):
 class DispatchSpec:
     profile: providers.Profile
     voice: str
-    language: str
 
     def metadata(self):
         return {**self.profile.metadata(), "voice": self.voice}
@@ -55,7 +56,7 @@ class MiniMaxSpeechSynthesizer(SpeechSynthesizer):
     def prepare(self, language, deadline):
         profile = providers.profile("SPEECH")
         bounded = replace(profile, timeout=min(profile.timeout, remaining(deadline)))
-        return DispatchSpec(bounded, providers.speech_voice(language), language)
+        return DispatchSpec(bounded, providers.speech_voice(language))
 
     def synthesize(self, spec, text, deadline):
         return providers.speech(replace(spec.profile, timeout=min(spec.profile.timeout, remaining(deadline))), text, spec.voice)
@@ -67,22 +68,28 @@ DEFAULT_SYNTHESIZER = MiniMaxSpeechSynthesizer()
 @transaction.atomic
 def enqueue_word(word, language, *, backfill=False):
     """Queue word pronunciation inside the caller's card-save transaction; a rejected or rolled-back
-    save therefore produces no task. Every card sharing the exact word and language coalesces onto one
-    clip, a returning reference clears the retention grace, and a live foreground request promotes
-    queued backfill or revives a skipped or retryable failed execution."""
+    save therefore produces no task, and the function reports whether a clip was created or requeued.
+    Every card sharing the exact word and language coalesces onto one clip, a returning reference
+    clears the retention grace, and a live foreground request promotes queued backfill. An ordinary
+    card save revives only skipped and retryable failed rows; the explicit backfill requeues any
+    failed or skipped row as backfill with a fresh request time, so an operator retry can neither
+    strand an unrepairable failure nor jump ahead of newer live work. Returns True on transition."""
     row = WordSpeech.objects.filter(key=word_key(language, word)).first()
     if row is None:
         WordSpeech.objects.create(key=word_key(language, word), word=word, language=language, backfill=backfill)
-        return
+        return True
+    requeued = row.state == "skipped" or (row.state == "failed" and (row.retryable or backfill))
     updates = {}
     if row.unreferenced_at is not None:
         updates["unreferenced_at"] = None
     if not backfill and row.state == "queued" and row.backfill:
         updates["backfill"] = False
-    if row.state == "skipped" or (row.state == "failed" and row.retryable):
-        updates.update(state="queued", claim=uuid.uuid4(), execution=row.execution+1, error="", error_category="")
+    if requeued:
+        updates.update(state="queued", backfill=backfill, claim=uuid.uuid4(), execution=row.execution+1,
+            requested_at=timezone.now(), error="", error_category="")
     if updates:
         WordSpeech.objects.filter(pk=row.pk).update(**updates)
+    return requeued
 
 
 @transaction.atomic
@@ -149,11 +156,13 @@ def process(kind, row_id, claim, *, synthesizer=DEFAULT_SYNTHESIZER):
            else model.objects.get(pk=row_id))
     if row.state != "processing" or row.claim != claim:
         return
-    if not referenced(kind, row):
-        message = {"sentence": "The example is no longer referenced.",
-                   "word": "The word is no longer referenced."}[kind]
-        model.objects.filter(pk=row_id).update(state="skipped", claim=uuid.uuid4(), error=message)
-        return
+    # The no-reference check and its claim-guarded skip commit atomically, so a card saved between
+    # the check and the write shares a clip that is never skipped out from under it.
+    with transaction.atomic():
+        if not referenced(kind, row):
+            if model.objects.filter(pk=row_id, claim=claim, state="processing").update(
+                    state="skipped", claim=uuid.uuid4(), error=SKIP_MESSAGES[kind]):
+                return
     if kind == "sentence":
         text = getattr(row.pair, {"target": "target_sentence", "native": "native_sentence"}[row.side]).strip()
     else:
@@ -201,6 +210,12 @@ def publish(kind, row_id, claim, sound):
             published = model.objects.filter(pk=row_id, claim=claim, state="processing",
                 deadline__gt=Now()).update(
                 state="done", file=name, completed_at=Now(), error="", error_category="")
+        elif row:
+            # The reference disappeared during synthesis: finalize as a claim-guarded skip so a
+            # returning card's save requeues the clip instead of stranding a processing row.
+            model.objects.filter(pk=row_id, claim=claim, state="processing").update(
+                state="skipped", claim=uuid.uuid4(), error=SKIP_MESSAGES[kind])
+            published = False
         else:
             published = False
     if not published:
@@ -208,12 +223,10 @@ def publish(kind, row_id, claim, sound):
 
 
 def fail(kind, row_id, claim, error):
-    model = KINDS[kind]
-    row = model.objects.get(pk=row_id)
-    if row.claim != claim or row.state not in ["processing", "queued"]:
-        return
+    """One claim-fenced update: a stale child can never overwrite a newer execution's claim."""
     category = getattr(error, "category", "worker")
-    model.objects.filter(pk=row_id).update(state="failed", error=str(error)[:300], error_category=category,
+    KINDS[kind].objects.filter(pk=row_id, claim=claim, state__in=["processing", "queued"]).update(
+        state="failed", error=str(error)[:300], error_category=category,
         retryable=category not in {"configuration", "content"}, claim=uuid.uuid4())
 
 
@@ -225,7 +238,10 @@ def cleanup():
     review history stay untouched; references are rechecked immediately before each retirement."""
     now = timezone.now()
     cutoff = now-timedelta(hours=24)
+    known = set()
     for clip in SpeechClip.objects.select_related("pair").all():
+        if clip.file:
+            known.add(clip.file)
         if pair_referenced(clip.pair):
             if clip.unreferenced_at is not None:
                 SpeechClip.objects.filter(pk=clip.pk).update(unreferenced_at=None)
@@ -237,8 +253,14 @@ def cleanup():
             if clip.file:
                 (settings.TTS_DIR/clip.file).unlink(missing_ok=True)
             clip.delete()
+    # Word references are read once as the exact referenced (word, language) tuples: sweeping one
+    # query keeps maintenance short even for decks accumulated through supported CSV imports,
+    # instead of one Card scan per clip inside SQLite's single writer.
+    referenced_words = set(Card.objects.values_list("word", "target_language").distinct())
     for row in WordSpeech.objects.all():
-        if word_referenced(row.word, row.language):
+        if row.file:
+            known.add(row.file)
+        if (row.word, row.language) in referenced_words:
             if row.unreferenced_at is not None:
                 WordSpeech.objects.filter(pk=row.pk).update(unreferenced_at=None)
             continue
@@ -251,8 +273,6 @@ def cleanup():
             row.delete()
     # Interrupted or stale executions may leave final files and writer partials that no row of
     # either table references; the sweep unions both tables so neither kind's files are lost.
-    known = set(SpeechClip.objects.exclude(file="").values_list("file", flat=True)) | \
-            set(WordSpeech.objects.exclude(file="").values_list("file", flat=True))
     for path in settings.TTS_DIR.glob("*.mp3*"):
         if path.is_file() and path.name not in known and path.stat().st_mtime < time.time()-86400:
             path.unlink(missing_ok=True)
@@ -261,7 +281,7 @@ def cleanup():
 def backfill_words(user, *, dry_run=False):
     """Count and queue missing, failed or skipped word clips for a learner's active Ready cards,
     deduplicated by (language, word); queued, in-flight and finished words coalesce, so repeated
-    runs enqueue nothing."""
+    runs enqueue nothing. Only actual transitions count as enqueued."""
     counts = dict.fromkeys(("missing", "failed", "queued", "processing", "completed", "enqueued"), 0)
     cards = Card.objects.filter(deck__owner=user, ready=True, archived=False, deck__archived=False)
     for word, language in cards.order_by("word", "target_language").values_list("word", "target_language").distinct():
@@ -280,7 +300,6 @@ def backfill_words(user, *, dry_run=False):
             counts["completed"] += 1
         if dry_run:
             continue
-        if row is None or row.state in ("failed", "skipped"):
-            enqueue_word(word, language, backfill=True)
+        if enqueue_word(word, language, backfill=True):
             counts["enqueued"] += 1
     return counts

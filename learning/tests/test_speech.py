@@ -14,8 +14,9 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connections, transaction
+from django.db import connection, connections, transaction
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from learning import authoring, providers, review, revisions, speech, work
 from learning.models import Attempt, Card, Deck, ExamplePair, Presentation, SpeechClip, WordSpeech
@@ -27,6 +28,26 @@ def minimax_response(sound=b"clip-bytes"):
     return {"data": {"audio": sound.hex(), "status": 2},
             "extra_info": {"audio_format": "mp3", "audio_channel": 1, "audio_size": len(sound)},
             "base_resp": {"status_code": 0, "status_msg": "success"}}
+
+
+class FakeSynthesizer:
+    """In-memory SpeechSynthesizer port double for module tests."""
+
+    def __init__(self, sound=b"word-audio", failure=None):
+        self.sound, self.failure = sound, failure
+        self.calls = []
+
+    def prepare(self, language, deadline):
+        class Spec:
+            def metadata(inner):
+                return {"voice": "fake-voice", "model": "fake-model"}
+        return Spec()
+
+    def synthesize(self, spec, text, deadline):
+        self.calls.append(text)
+        if self.failure:
+            raise self.failure
+        return self.sound
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -233,6 +254,52 @@ class SpeechTests(TestCase):
         self.assertEqual(work.claim_work()[0], "assessment")
         self.assertEqual(SpeechClip.objects.filter(state="processing").count(), 1)
 
+    # --- Stale-child and returning-save races --------------------------------------------------
+
+    def test_a_stale_failure_cannot_replace_a_newer_execution(self):
+        self.ready(self.card())
+        pk, claim = self.processing("target")
+        speech.fail("sentence", pk, claim, StageError("SPEECH", "stale", "content"))
+        row = SpeechClip.objects.get(pk=pk)
+        self.assertEqual((row.state, row.error_category, row.retryable), ("failed", "content", False))
+        # A retry re-queues the side as a new execution; the stale child's failure arrives late.
+        retry = uuid.uuid4()
+        SpeechClip.objects.filter(pk=pk).update(state="queued", claim=retry, execution=2,
+            error="", error_category="", retryable=True)
+        speech.fail("sentence", pk, claim, StageError("SPEECH", "stale", "content"))
+        row = SpeechClip.objects.get(pk=pk)
+        self.assertEqual((row.state, str(row.claim), row.execution), ("queued", str(retry), 2))
+
+    def test_word_skip_decisions_are_claim_guarded_and_a_returning_save_requeues(self):
+        card = self.card()
+        row = WordSpeech.objects.get()
+        token, now = uuid.uuid4(), timezone.now()
+        WordSpeech.objects.filter(pk=row.pk).update(state="processing", claim=token, started_at=now,
+            deadline=now+timedelta(seconds=settings.SPEECH_TIMEOUT_SECONDS))
+        # The reference disappears: the check and its claim-guarded skip commit as one step.
+        Card.objects.filter(pk=card.pk).delete()
+        speech.process("word", row.pk, token, synthesizer=FakeSynthesizer())
+        self.assertEqual((WordSpeech.objects.get(pk=row.pk).state,
+                          WordSpeech.objects.get(pk=row.pk).error),
+                         ("skipped", "The word is no longer referenced."))
+        # A returning card save requeues the skipped row instead of stranding it.
+        authoring.create_card(self.deck, VOCAB)
+        self.assertEqual(WordSpeech.objects.get(pk=row.pk).state, "queued")
+        # A stale child whose claim has been rotated cannot skip the execution it no longer owns.
+        token, now = uuid.uuid4(), timezone.now()
+        WordSpeech.objects.filter(pk=row.pk).update(state="processing", claim=token, started_at=now,
+            deadline=now+timedelta(seconds=settings.SPEECH_TIMEOUT_SECONDS), execution=2)
+        stale = WordSpeech.objects.get(pk=row.pk).claim
+        newer = uuid.uuid4()
+        WordSpeech.objects.filter(pk=row.pk).update(claim=newer)
+        Card.objects.all().delete()  # the newer execution's reference is gone too
+        speech.process("word", row.pk, stale, synthesizer=FakeSynthesizer())
+        self.assertEqual(WordSpeech.objects.get(pk=row.pk).state, "processing")
+        # A reference lost during synthesis: finalization skips the row instead of stranding it.
+        speech.publish("word", row.pk, newer, b"unreferenced")
+        self.assertEqual(WordSpeech.objects.get(pk=row.pk).state, "skipped")
+        self.assertFalse((settings.TTS_DIR/f"word-{row.pk}.{newer.hex}.mp3").exists())
+
     # --- Backfill command ---------------------------------------------------------------------
 
     def test_backfill_command_previews_queues_and_coalesces(self):
@@ -399,12 +466,20 @@ class SpeechTests(TestCase):
         other_deck = Deck.objects.create(owner=self.user, name="Second")
         authoring.create_card(other_deck, VOCAB)
         self.assertEqual(WordSpeech.objects.count(), 1)
-        # Editing only the explanation queues nothing; changing the word queues the new word.
-        authoring.save_card(self.deck, {**VOCAB, "word": "renamed"}, card=card)
-        authoring.save_card(self.deck, {**VOCAB, "word": "renamed",
-            "explanation": "/rɪˈneɪmd/: A different intended meaning."}, card=Card.objects.get(pk=card.pk))
-        self.assertEqual(sorted(WordSpeech.objects.values_list("word", flat=True)),
-                         ["misunderstanding", "renamed"])
+        # Pin the clip as a retryable failure: native-language and explanation-only edits touch no
+        # word clip, so an unintended enqueue would flip this row and fail the untouched assertion.
+        WordSpeech.objects.update(state="failed", error_category="provider", retryable=True)
+        authoring.save_card(self.deck, {**VOCAB, "native_language": "Spanish"}, card=Card.objects.get(pk=card.pk))
+        authoring.save_card(self.deck, {**VOCAB, "explanation": "/ˌmɪsʌndərˈstændɪŋ/: An edited intended meaning."},
+                            card=Card.objects.get(pk=card.pk))
+        row = WordSpeech.objects.get()
+        self.assertEqual((row.state, row.execution), ("failed", 1))
+        # Changing the word or the target language queues each changed clip as a distinct row.
+        authoring.save_card(self.deck, {**VOCAB, "word": "renamed"}, card=Card.objects.get(pk=card.pk))
+        authoring.save_card(self.deck, {**VOCAB, "word": "renamed", "target_language": "Spanish"},
+                            card=Card.objects.get(pk=card.pk))
+        self.assertEqual(sorted(WordSpeech.objects.values_list("word", "language")),
+                         [("misunderstanding", "English"), ("renamed", "English"), ("renamed", "Spanish")])
         # CSV import queues one task per distinct word.
         authoring.import_csv(self.deck, ("word,explanation,target_language,native_language\n"
             "imported,/ɪmˈpɔːrtɪd/: Brought in from abroad.,English,Chinese\n"
@@ -422,24 +497,29 @@ class SpeechTests(TestCase):
         self.assertTrue(WordSpeech.objects.get().backfill)
         speech.enqueue_word(VOCAB["word"], "English")  # a live card request promotes the queued backfill
         self.assertFalse(WordSpeech.objects.get().backfill)
-        # A skipped row revives with a rotated claim and a bumped execution.
+        # A skipped row revives with a rotated claim, a bumped execution and a fresh request time.
         WordSpeech.objects.update(state="skipped", claim=uuid.uuid4(), execution=3,
-            error="The word is no longer referenced.")
+            error="The word is no longer referenced.", requested_at=timezone.now()-timedelta(days=2))
         claim = WordSpeech.objects.get().claim
-        speech.enqueue_word(VOCAB["word"], "English")
+        self.assertTrue(speech.enqueue_word(VOCAB["word"], "English"))  # an actual transition
         row = WordSpeech.objects.get()
         self.assertEqual((row.state, row.execution), ("queued", 4))
         self.assertNotEqual(row.claim, claim)
-        # A retryable failure revives; a configuration failure stays failed.
+        self.assertGreater(row.requested_at, timezone.now()-timedelta(minutes=1))  # no stale queue jump
+        # A retryable failure revives on a card save; a configuration failure does not.
         WordSpeech.objects.update(state="failed", error_category="provider", retryable=True)
         speech.enqueue_word(VOCAB["word"], "English")
         self.assertEqual(WordSpeech.objects.get().state, "queued")
         WordSpeech.objects.update(state="failed", error_category="configuration", retryable=False)
         speech.enqueue_word(VOCAB["word"], "English")
         self.assertEqual(WordSpeech.objects.get().state, "failed")
-        # Finished and in-flight work coalesces.
+        # The explicit operator backfill requeues even the configuration failure, as backfill.
+        self.assertTrue(speech.enqueue_word(VOCAB["word"], "English", backfill=True))
+        row = WordSpeech.objects.get()
+        self.assertEqual((row.state, row.backfill), ("queued", True))
+        # Finished and in-flight work coalesces without reporting a transition.
         WordSpeech.objects.update(state="done")
-        speech.enqueue_word(VOCAB["word"], "English")
+        self.assertFalse(speech.enqueue_word(VOCAB["word"], "English", backfill=True))
         self.assertEqual(WordSpeech.objects.get().state, "done")
 
     def test_queue_word_speech_command_dry_run_and_idempotency(self):
@@ -447,12 +527,15 @@ class SpeechTests(TestCase):
         missing = self.ready(self.card(word="missing word"))
         broken = self.ready(self.card(word="broken word"))
         skipped = self.ready(self.card(word="skipped word"))
-        WordSpeech.objects.exclude(word__in=["misunderstanding", "broken word", "skipped word"]).delete()
+        blocked = self.ready(self.card(word="blocked word"))
+        WordSpeech.objects.exclude(word__in=["misunderstanding", "broken word", "skipped word", "blocked word"]).delete()
         WordSpeech.objects.filter(word="misunderstanding").update(state="done", file="done.mp3")
         WordSpeech.objects.filter(word="broken word").update(
             state="failed", error="boom", error_category="provider", retryable=True)
         WordSpeech.objects.filter(word="skipped word").update(
             state="skipped", error="The word is no longer referenced.")
+        WordSpeech.objects.filter(word="blocked word").update(
+            state="failed", error="no key", error_category="configuration", retryable=False)
         # A second card sharing the missing word deduplicates onto one queued clip.
         authoring.create_card(self.deck, {**VOCAB, "word": "missing word",
             "explanation": "/ˈmɪsɪŋ/: Unable to be found. [synonyms: lost]"})
@@ -462,22 +545,30 @@ class SpeechTests(TestCase):
         self.assertEqual(WordSpeech.objects.filter(word="misunderstanding").count(), 1)  # cross-deck dedup
         call_command("queue_word_speech", self.user.username, dry_run=True, stdout=self.output)
         self.assertIn("missing words 1", self.output.getvalue())
-        self.assertIn("failed words 2", self.output.getvalue())
+        self.assertIn("failed words 3", self.output.getvalue())
         self.assertIn("already completed 1", self.output.getvalue())
         self.assertEqual(WordSpeech.objects.filter(backfill=True).count(), 0)  # the preview wrote nothing
 
         call_command("queue_word_speech", self.user.username, stdout=self.output)
-        self.assertIn("Queued 3 words (missing 1, failed 2)", self.output.getvalue())
+        self.assertIn("Queued 4 words (missing 1, failed 3)", self.output.getvalue())
         self.assertEqual(WordSpeech.objects.get(word="missing word").backfill, True)
-        self.assertEqual((WordSpeech.objects.get(word="broken word").state,
-                          WordSpeech.objects.get(word="broken word").execution), ("queued", 2))
-        self.assertEqual((WordSpeech.objects.get(word="skipped word").state,
-                          WordSpeech.objects.get(word="skipped word").execution), ("queued", 2))
+        for word in ("broken word", "skipped word", "blocked word"):
+            row = WordSpeech.objects.get(word=word)
+            self.assertEqual((row.state, row.execution, row.backfill), ("queued", 2, True))
         self.assertEqual(WordSpeech.objects.get(word="misunderstanding").state, "done")  # finished work untouched
         before = sorted(WordSpeech.objects.values_list("pk", "execution"))
         call_command("queue_word_speech", self.user.username, stdout=self.output)  # repeated run coalesces
         self.assertIn("Queued 0 words", self.output.getvalue())
         self.assertEqual(sorted(WordSpeech.objects.values_list("pk", "execution")), before)
+
+        # An operator retry requeues as backfill: newer live work claims first despite the older save.
+        authoring.create_card(self.deck, {**VOCAB, "word": "fresh word",
+            "explanation": "/freʃ/: Recently made. [synonyms: new]"})
+        SpeechClip.objects.all().delete()  # the fixture pairs queued sentence sides; this check claims words
+        first, second = speech.claim(), speech.claim()
+        self.assertEqual(WordSpeech.objects.get(pk=first[1]).word, "fresh word")
+        self.assertFalse(WordSpeech.objects.get(pk=first[1]).backfill)
+        self.assertTrue(WordSpeech.objects.get(pk=second[1]).backfill)  # the retried failure queues behind it
 
     def test_shared_speech_slot_and_union_cleanup(self):
         card = self.ready(self.card())
@@ -496,15 +587,7 @@ class SpeechTests(TestCase):
         kind, row_id, token, _ = receipts[3]
         row = WordSpeech.objects.get(pk=row_id)
         self.assertEqual(row.word, "backfill word")
-        class FakeSpec:
-            def metadata(self):
-                return {"voice": "fake-voice", "model": "fake-model"}
-        class Fake:
-            def prepare(self, language, deadline):
-                return FakeSpec()
-            def synthesize(self, spec, text, deadline):
-                return b"word-audio"
-        speech.process(kind, row_id, token, synthesizer=Fake())
+        speech.process(kind, row_id, token, synthesizer=FakeSynthesizer())
         row = WordSpeech.objects.get(pk=row_id)
         self.assertEqual(row.state, "done")
         self.assertEqual(row.provenance["voice"], "fake-voice")
@@ -513,34 +596,59 @@ class SpeechTests(TestCase):
         self.assertEqual(published.stat().st_mode & 0o777, 0o600)
         self.assertEqual(speech.available_word("backfill word", "English").pk, row.pk)
 
-        # The orphan sweep unions both tables: an aged word file survives while its row lives,
-        # although no sentence clip names it; a stray with no row at all is reclaimed.
-        os.utime(published, (time.time()-90000,)*2)
-        stray = settings.TTS_DIR/"stray.mp3"; stray.write_bytes(b"nobody")
-        os.utime(stray, (time.time()-90000,)*2)
-        speech.cleanup()
-        self.assertTrue(published.exists())
-        self.assertFalse(stray.exists())
-
-        # Archived cards keep their word clip; deleting every matching card starts the grace.
+        # Archived cards keep their word clip.
         authoring.archive_card(card, True)
         speech.cleanup()
         self.assertIsNone(WordSpeech.objects.get(word=VOCAB["word"]).unreferenced_at)
+
+        # Age a live sentence file and a live word file together: the word's only reference sits in
+        # an archived deck, the sentence stays referenced, and the union sweep keeps both live
+        # files while dropping the stray that no row names.
+        archived_deck = Deck.objects.create(owner=self.user, name="Archived")
+        authoring.create_card(archived_deck, {**VOCAB, "word": "backfill word",
+            "explanation": "/ˈbækfɪl/: Filling a gap later. [synonyms: backlog]"})
+        Deck.objects.filter(pk=archived_deck.pk).update(archived=True)
+        kind, side_id, side_token, _ = receipts[1]
+        speech.process(kind, side_id, side_token, synthesizer=FakeSynthesizer(sound=b"side-audio"))
+        sentence = SpeechClip.objects.get(pk=side_id)
+        sentence_file = settings.TTS_DIR/sentence.file
+        word_file = settings.TTS_DIR/WordSpeech.objects.get(word="backfill word").file
+        os.utime(sentence_file, (time.time()-90000,)*2)
+        os.utime(word_file, (time.time()-90000,)*2)
+        stray = settings.TTS_DIR/"stray.mp3"; stray.write_bytes(b"nobody")
+        os.utime(stray, (time.time()-90000,)*2)
+        speech.cleanup()
+        self.assertEqual(sentence_file.read_bytes(), b"side-audio")
+        self.assertTrue(word_file.exists())
+        self.assertFalse(stray.exists())
+
+        # Deleting every matching card starts the grace; a returning reference resets it.
         Card.objects.all().delete()
-        speech.cleanup()  # the grace begins, nothing retires yet
+        speech.cleanup()  # the grace begins, nothing retires yet; the cascaded clip's file ages as an orphan
         self.assertIsNotNone(WordSpeech.objects.get(word="backfill word").unreferenced_at)
-        # A returning reference resets the grace.
         authoring.create_card(self.deck, {**VOCAB, "word": "backfill word"})
         speech.cleanup()
         self.assertIsNone(WordSpeech.objects.get(word="backfill word").unreferenced_at)
-        # Past the grace, the row and its file are retired.
+        # Past the grace, the row and its file are retired and the orphaned sentence file is swept.
         Card.objects.all().delete()
         WordSpeech.objects.exclude(word="backfill word").delete()
         WordSpeech.objects.filter(word="backfill word").update(
             unreferenced_at=timezone.now()-timedelta(hours=25))
         speech.cleanup()
         self.assertFalse(WordSpeech.objects.exists())
-        self.assertFalse(published.exists())
+        self.assertFalse(word_file.exists())
+        self.assertFalse(sentence_file.exists())
+
+    def test_word_cleanup_reads_references_once(self):
+        for index in range(25):
+            speech.enqueue_word(f"bulk word {index}", "English")
+        with CaptureQueriesContext(connection) as context:
+            speech.cleanup()
+        selects = [q for q in context.captured_queries if q["sql"].startswith("SELECT")]
+        self.assertEqual(len(selects), 3)  # both clip loads plus one referenced-tuple read
+        card_reads = [q for q in selects if "learning_card" in q["sql"]]
+        self.assertEqual(len(card_reads), 1)  # the word sweep issues no per-clip Card scan
+        self.assertEqual(WordSpeech.objects.filter(unreferenced_at__isnull=False).count(), 25)  # grace begins
 
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

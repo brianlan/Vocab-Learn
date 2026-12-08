@@ -810,9 +810,9 @@ class IllustrationWorkerTests(TransactionTestCase):
         kinds = []
         judge = json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
             {"units": [{"id": 1, "outcome": "complete", "reason": "Complete fixture"}]})}}]}).encode()
-        speech = json.dumps({"data": {"audio": b"released-clip".hex(), "status": 2},
-                             "base_resp": {"status_code": 0}}).encode()
-        responses = {"render": webp_image(), "speech": speech, "caption": CAPTION_RESPONSE, "assessment": judge}
+        speech_response = json.dumps({"data": {"audio": b"released-clip".hex(), "status": 2},
+                                      "base_resp": {"status_code": 0}}).encode()
+        responses = {"render": webp_image(), "speech": speech_response, "caption": CAPTION_RESPONSE, "assessment": judge}
         class Handler(BaseHTTPRequestHandler):
             def do_POST(inner):
                 length = int(inner.headers.get("Content-Length", "0"))
@@ -847,8 +847,7 @@ class IllustrationWorkerTests(TransactionTestCase):
                 if not (render_stalled.wait(30) and judge_stalled.wait(5)):
                     return
                 connections.close_all()
-                from learning.speech import enqueue_pair
-                enqueue_pair(late_card.active_pair)  # sentence speech arrives late, both slots occupied
+                speech.enqueue_pair(late_card.active_pair)  # sentence speech arrives late, both slots occupied
                 limit = time.monotonic()+40
                 while time.monotonic() < limit:
                     connections.close_all()
