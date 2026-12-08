@@ -82,9 +82,9 @@ Migration `0010_structured_vocabulary_details` only adds the three columns. It p
 The separate operator command exports a private, reviewable plan, then applies that reviewed plan:
 
 ```sh
-docker compose exec web python manage.py vocabulary_fields export /data/migrations/vocabulary-fields.json
+docker compose exec web python manage.py card_fields export /data/migrations/vocabulary-fields.json
 # Copy/read this private manifest and review the extracted fields before applying it.
-docker compose exec web python manage.py vocabulary_fields apply /data/migrations/vocabulary-fields.json
+docker compose exec web python manage.py card_fields apply /data/migrations/vocabulary-fields.json
 ```
 
 Export includes all Vocabulary rows whose `definition` is null, including archived and unprepared cards. It never
@@ -117,15 +117,18 @@ completion or example regeneration. New cards still need complete teaching detai
 
 ## Release and rollback
 
-The [operations guide](../operations.md#vocabulary-field-extraction) describes the development procedure. A production
+The [operations guide](../operations.md#card-field-extraction) describes the development procedure. A production
 release must take a current cold backup with its matching application image, migrate the live production database,
 export/review its own plan and verify preservation before service resumes. A development database or plan must never
 replace production data. Migration 0009 from the earlier creation increment is also required if production has not
 received that increment yet.
 
-Reversing to 0009 removes only these three properties. The compatibility source and all existing learning/history fields
-remain, allowing a subsequent upgrade and reapplication of the same reviewed plan. Use the application image matching the
-selected schema; the original cold backup remains the recovery reference.
+While production is still before the Generic retirement, reversing 0010 to the 0009 baseline removes only these three
+properties. The compatibility source and all existing learning/history fields remain, allowing a subsequent upgrade and
+reapplication of the same reviewed plan. Once `0016_delete_generic_cards` is applied, reversal is unavailable
+(`IrreversibleError`): recover across it only by restoring the matching pre-upgrade cold backup with its application
+image, never by reversing a migration. Use the application image matching the selected schema; the original cold backup
+remains the recovery reference.
 Revisions prepared by the complete-checkpoint implementation can also be recovered with a fresh export after upgrade,
 including synonyms omitted from unfinished Markdown blocks. Older records without such a checkpoint still require the
 retained reviewed plan or matching backup to recover metadata absent from both source and provenance.

@@ -63,6 +63,7 @@ class CardFieldsTests(TestCase):
         before = self.snapshot()
         plan = self.export()
         self.assertEqual(self.snapshot(), before)
+        self.assertEqual(plan["format"], "vocabulary-fields-v1")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(plan["cards"][0]["fields"], {
             "definition": "## Meaning\n\nTake in liquid.",

@@ -8,7 +8,7 @@ Supersedes: the Generic/Vocabulary card-type split from ADR-0002-era planning; f
 
 V1 originally carried two authored card sources: Generic cards (question/answer/explanation with optional cloze blanks) and Vocabulary cards (word/explanation/languages with AI-generated Recognition/Production examples). Increments #42 and #43 retired the Generic/Cloze source entirely: authoring, runtime branches, frozen-snapshot compatibility paths and finally the database schema (`0016_delete_generic_cards`) were removed, leaving one Card model everywhere.
 
-That retirement left misleading `vocabulary` qualifiers across external HTTP routes, management-command names, prompt keys, CSS classes, UI copy, test module names and documentation, even though only one card type remains.
+That retirement left misleading `vocabulary` qualifiers across external HTTP routes, management-command names, prompt keys, CSS classes, UI copy, test module names and documentation, even though only one card type remains. Migration `0016` deliberately deletes every remaining Generic card with its cascaded presentations, attempts, scored reviews, generation jobs and staged recordings, irreversibly: the [operations guide](../operations.md#local-development) records the required pre-upgrade cold backup and matching application image.
 
 Two constraints shape the cleanup:
 

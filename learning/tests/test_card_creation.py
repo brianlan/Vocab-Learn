@@ -497,7 +497,19 @@ class CardCreationTests(TestCase):
         self.assertEqual(authoring.identity(source),
                          "962617e432c1222be87e3c035c4e2c9c383ec8919f72a73830145add774437cb")
 
-    def test_legacy_vocabulary_routes_are_gone(self):
+    def test_public_card_paths_and_legacy_vocabulary_routes_are_gone(self):
+        # Literal public paths pin the external contract; reverse() would pass even if the route changed again.
+        create_url = f"/api/v1/decks/{self.deck.pk}/cards/"
+        created = self.client.post(create_url, data=json.dumps(SOURCE), content_type="application/json", **self.headers)
+        self.assertEqual(created.status_code, 201)
+        detail = f"/api/v1/cards/{created.json()['id']}/"
+        self.assertEqual(created.json()["status_url"], detail)
+        self.assertEqual(created["Location"], detail)
+        duplicate = self.client.post(create_url, data=json.dumps(SOURCE), content_type="application/json", **self.headers)
+        self.assertEqual(duplicate.status_code, 200);self.assertEqual(duplicate["Location"], detail)
+        self.assertEqual(self.client.get(detail, **self.headers).status_code, 200)
         self.assertEqual(
-            self.client.get(f"/api/v1/decks/{self.deck.pk}/vocabulary-cards/", **self.headers).status_code, 404)
-        self.assertEqual(self.client.get("/api/v1/vocabulary-cards/999/", **self.headers).status_code, 404)
+            self.client.get(f"/api/v1/vocabulary-cards/{created.json()['id']}/", **self.headers).status_code, 404)
+        self.assertEqual(
+            self.client.post(f"/api/v1/decks/{self.deck.pk}/vocabulary-cards/", data=json.dumps(SOURCE),
+                             content_type="application/json", **self.headers).status_code, 404)
