@@ -21,3 +21,7 @@
 .activity-level-1{background:#cfe3c2}.activity-level-2{background:#a9cba0}.activity-level-3{background:#7fae77}.activity-level-4{background:#578e54}.activity-level-5{background:#326047}
 .activity-cell.is-active{outline:2px solid var(--ink);outline-offset:1px}
 .activity-tip{min-height:18px;font-size:12px;color:var(--muted);margin:10px 0 0}
+.familiar-deck{display:block;font-size:11px;color:var(--muted);font-weight:600;min-width:0;overflow-wrap:anywhere}
+.familiar-stats{font-variant-numeric:tabular-nums}
+.familiar-row>div{min-width:0;overflow-wrap:anywhere}
+.familiar-row .pill{flex-shrink:0}

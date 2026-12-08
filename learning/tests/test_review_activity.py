@@ -1,5 +1,6 @@
 """Rolling 365-day review heatmap: aggregation contract and Progress rendering."""
 from datetime import datetime, time, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -7,9 +8,10 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
-from learning import authoring, review_activity
-from learning.models import Attempt, Deck, Presentation, ScoredReview
+from learning import authoring, review_activity, views
+from learning.models import Attempt, Card, Deck, Presentation, ScoredReview
 from .test_learning import ready_card
 
 TODAY = datetime(2026, 11, 29).date()
@@ -237,3 +239,205 @@ class ProgressHeatmapTests(TestCase):
         self.assertIn('id="review-activity"', content)
         self.assertIn('data-count="1"', content)
         self.assertIn("review-activity.js", content)
+
+
+class FamiliarWordsTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("learner", password="x")
+        self.other = get_user_model().objects.create_user("other", password="x")
+        self.deck = Deck.objects.create(owner=self.user, name="Core vocabulary")
+        self.client.force_login(self.user)
+
+    def make_card(self, word, deck=None, *, ready=True, archived=False, collection="Normal", due=None):
+        deck = deck or self.deck
+        card = ready_card(deck, word=word) if ready else authoring.save_card(deck, {
+            "word": word, "explanation": f"/{word}/: Fixture meaning.",
+            "target_language": "English", "native_language": "Chinese"})
+        updates = {"collection": collection, "archived": archived}
+        if due is not None:
+            updates["due"] = due
+        Card.objects.filter(pk=card.pk).update(**updates)
+        card.refresh_from_db()
+        return card
+
+    def score(self, card, grades, *, user=None, when=None, source_version=None):
+        user = user or self.user
+        when = when or timezone.now()
+        version = card.source_version if source_version is None else source_version
+        for offset, grade in enumerate(grades):
+            ts = when + timedelta(seconds=offset)
+            p = Presentation.objects.create(user=user, scope_deck=card.deck, card=card,
+                source_version=version, progress_version=card.progress_version,
+                snapshot={"explanation": card.explanation, "source_version": version}, budget=60)
+            a = Attempt.objects.create(presentation=p, action="speak", state="assessed", submitted_at=ts,
+                duration=2, grade=grade, reason="Fixture review.")
+            ScoredReview.objects.create(attempt=a, card=card, user=user, grade=grade, reviewed_at=ts,
+                next_due=ts + timedelta(days=2),
+                snapshot={"explanation": card.explanation, "source_version": version,
+                          "direction": "recognition", "question_text": card.word, "word": card.word},
+                fsrs_log={}, duration=2, budget=60)
+
+    def test_familiar_words_ranking_tiebreakers_and_cap(self):
+        now = timezone.now()
+        # Forgot ranks behind Normal even when its due date is much further out.
+        forgot_far = self.make_card("forgot far", collection="Forgot", due=now + timedelta(days=90))
+        self.score(forgot_far, ["E", "E"])
+        normal_top = self.make_card("normal top", due=now + timedelta(days=10))
+        self.score(normal_top, ["E"])
+        # Exact accuracy tie-breaker at equal due: 5/13 (38.46%) beats 3/8 (37.50%) though both round to 38%.
+        tied_due = now + timedelta(days=5)
+        exact_hi = self.make_card("exact hi", due=tied_due)
+        self.score(exact_hi, ["E"] * 5 + ["C"] * 8)
+        exact_lo = self.make_card("exact lo", due=tied_due)
+        self.score(exact_lo, ["E"] * 3 + ["A"] * 5)
+        # Same due and same exact accuracy (50%): higher D/E count (2 vs 1) wins.
+        de_hi = self.make_card("de hi", due=now + timedelta(days=3))
+        self.score(de_hi, ["D", "E", "C", "B"])
+        de_lo = self.make_card("de lo", due=now + timedelta(days=3))
+        self.score(de_lo, ["D", "A"])
+        # Same due, exact accuracy, and D/E count: lower card pk wins.
+        pk_first = self.make_card("pk first", due=now + timedelta(days=2))
+        pk_second = self.make_card("pk second", due=now + timedelta(days=2))
+        self.score(pk_second, ["E"])
+        self.score(pk_first, ["E"])
+        # Fill past the 20-item cap with lower-ranked Normal cards so Forgot and tail cards drop off.
+        tail = [self.make_card(f"filler {i}", due=now + timedelta(hours=20 - i)) for i in range(15)]
+        for card in tail:
+            self.score(card, ["D"])
+
+        items = views.familiar_words(self.user)
+        self.assertEqual(len(items), 20)
+        self.assertEqual([item["rank"] for item in items], list(range(1, 21)))
+        self.assertEqual([item["card"].word for item in items[:7]],
+                         ["normal top", "exact hi", "exact lo", "de hi", "de lo", "pk first", "pk second"])
+        self.assertNotIn(forgot_far.pk, [item["card"].pk for item in items])
+
+        # With fewer than 20 Normal cards, Forgot appears after every Normal card.
+        items_with_forgot = views.familiar_words(self.user, limit=25)
+        self.assertEqual(items_with_forgot[-1]["card"].pk, forgot_far.pk)
+        self.assertTrue(items_with_forgot[-1]["warm"])
+
+    def test_familiar_words_exclusions_and_current_source_scoping(self):
+        now = timezone.now()
+        active = self.make_card("active keep", due=now + timedelta(days=4))
+        self.score(active, ["E"])
+
+        archived_card = self.make_card("archived card", due=now + timedelta(days=20))
+        self.score(archived_card, ["E"])
+        authoring.archive_card(archived_card, True)
+
+        archived_deck = Deck.objects.create(owner=self.user, name="Old deck")
+        in_archived_deck = self.make_card("archived deck card", deck=archived_deck, due=now + timedelta(days=20))
+        self.score(in_archived_deck, ["E"])
+        authoring.archive_deck(archived_deck, True)
+
+        unready = self.make_card("unready card", ready=False, due=now + timedelta(days=20))
+        self.score(unready, ["E"])
+
+        unreviewed = self.make_card("unreviewed card", due=now + timedelta(days=20))
+
+        # Unscored attempts (skip, cancel, closed_unassessed) never qualify a card.
+        unscored = self.make_card("unscored only", due=now + timedelta(days=20))
+        for action, state in (("skip", "complete"), ("cancel", "cancelled"), ("speak", "closed_unassessed")):
+            p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=unscored,
+                source_version=unscored.source_version, progress_version=unscored.progress_version,
+                snapshot={"explanation": unscored.explanation, "source_version": unscored.source_version}, budget=60)
+            Attempt.objects.create(presentation=p, action=action, state=state, duration=1, grade="")
+
+        # Other learners' cards and reviews are excluded.
+        other_deck = Deck.objects.create(owner=self.other, name="Foreign deck")
+        other_card = self.make_card("other card", deck=other_deck, due=now + timedelta(days=20))
+        self.score(other_card, ["E"], user=self.other)
+        self.score(unreviewed, ["E"], user=self.other)
+
+        # Previous source_version reviews are excluded after a card edit.
+        stale_only = self.make_card("edited stale only", due=now + timedelta(days=20))
+        self.score(stale_only, ["E", "E"])
+        Card.objects.filter(pk=stale_only.pk).update(source_version=stale_only.source_version + 1)
+
+        mixed_source = self.make_card("edited re-reviewed", due=now + timedelta(days=3))
+        self.score(mixed_source, ["E", "E"])  # version 1
+        Card.objects.filter(pk=mixed_source.pk).update(source_version=mixed_source.source_version + 1)
+        mixed_source.refresh_from_db()
+        self.score(mixed_source, ["C", "A"])  # version 2 only: DE 0 · C 1 · AB 1 · 0%
+
+        items = views.familiar_words(self.user)
+        self.assertEqual([item["card"].pk for item in items], [active.pk, mixed_source.pk])
+        self.assertEqual((items[1]["de_count"], items[1]["c_count"], items[1]["ab_count"], items[1]["accuracy"]),
+                         (0, 1, 1, 0))
+
+    def test_familiar_words_respects_deck_filter_and_ignores_window(self):
+        old_when = timezone.now() - timedelta(days=30)
+        deck_b = Deck.objects.create(owner=self.user, name="Second deck")
+        archived_deck = Deck.objects.create(owner=self.user, name="Archived deck")
+        card_a = self.make_card("mature alpha", due=timezone.now() + timedelta(days=12))
+        card_b = self.make_card("mature beta", deck=deck_b, due=timezone.now() + timedelta(days=8))
+        card_arch = self.make_card("archived item", deck=archived_deck, due=timezone.now() + timedelta(days=15))
+        self.score(card_a, ["E"], when=old_when)
+        self.score(card_b, ["D"], when=old_when)
+        self.score(card_arch, ["E"], when=old_when)
+        authoring.archive_deck(archived_deck, True)
+
+        for query in ("", "?window=today", "?window=week", "?window=all"):
+            response = self.client.get(reverse("statistics") + query)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([item["card"].pk for item in response.context["familiar"]], [card_a.pk, card_b.pk])
+
+        deck_b_resp = self.client.get(reverse("statistics") + f"?window=today&deck={deck_b.pk}")
+        self.assertEqual([item["card"].pk for item in deck_b_resp.context["familiar"]], [card_b.pk])
+        self.assertIn("1 · Second deck", deck_b_resp.content.decode())
+
+        arch_resp = self.client.get(reverse("statistics") + f"?window=all&deck={archived_deck.pk}")
+        self.assertEqual(arch_resp.context["familiar"], [])
+        self.assertIn("No familiar words yet.", arch_resp.content.decode())
+
+    def test_familiar_words_due_labels_untruncated_deck_links_and_query_budget(self):
+        long_deck_name = "Comprehensive Workplace Expressions & 商务英语高频表达核心词汇合集"
+        long_deck = Deck.objects.create(owner=self.user, name=long_deck_name)
+        now = timezone.now()
+
+        due_past = self.make_card("word overdue", deck=long_deck, due=now - timedelta(minutes=5))
+        due_exact = self.make_card("word due exact", deck=long_deck, due=now)
+        due_under_day = self.make_card("word under day", deck=long_deck, due=now + timedelta(hours=23))
+        due_days = self.make_card("word five days", deck=long_deck, due=now + timedelta(days=5))
+        forgot_future = self.make_card("word forgot", deck=long_deck, collection="Forgot",
+                                       due=now + timedelta(days=10))
+        for card, grades in ((due_days, ["E", "D", "C", "A"]),
+                             (due_under_day, ["E"]),
+                             (due_exact, ["D"]),
+                             (due_past, ["C"]),
+                             (forgot_future, ["E"])):
+            self.score(card, grades, when=now)
+
+        with patch.object(timezone, "now", return_value=now):
+            response = self.client.get(reverse("statistics") + "?window=all")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        items = response.context["familiar"]
+        self.assertEqual([item["due_label"] for item in items],
+                         ["Due 5d", "Due <1d", "Due now", "Due now", "Due 10d"])
+        self.assertEqual([item["warm"] for item in items], [False, False, True, True, True])
+        self.assertIn("DE 2 · C 1 · AB 1 · 50% accuracy", html)
+        self.assertIn(f"1 · {escape(long_deck_name)}", html)
+        for card in (due_days, due_under_day, due_exact, due_past, forgot_future):
+            self.assertIn(f'href="{reverse("card", args=[card.pk])}"', html)
+        # Review history (left) and Most familiar words (right) share the two-column grid below the heatmap.
+        grid_start = html.index('<div class="two-columns below"><section><h2 class="section-title">Review history</h2>')
+        self.assertLess(grid_start, html.index('<h2 class="section-title">Most familiar words</h2>'))
+
+        # Bounded queries: familiar_words takes <= 2 queries and /progress/ query count is independent of row count.
+        with CaptureQueriesContext(connection) as small_ctx:
+            views.familiar_words(self.user)
+        self.assertLessEqual(len(small_ctx), 2)
+        with CaptureQueriesContext(connection) as view_small:
+            self.client.get(reverse("statistics") + "?window=all")
+        for i in range(15):
+            extra = self.make_card(f"budget card {i}", deck=long_deck, due=now + timedelta(days=20 + i))
+            self.score(extra, ["E"], when=now)
+        with CaptureQueriesContext(connection) as large_ctx:
+            result = views.familiar_words(self.user)
+        self.assertEqual(len(result), 20)
+        self.assertLessEqual(len(large_ctx), 2)
+        with CaptureQueriesContext(connection) as view_large:
+            self.client.get(reverse("statistics") + "?window=all")
+        self.assertEqual(len(view_large), len(view_small))
