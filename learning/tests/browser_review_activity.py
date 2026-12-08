@@ -111,6 +111,7 @@ class ReviewActivityBrowserTests(unittest.TestCase):
         self.assertEqual(november.get_attribute("data-start"), "49")
         self.assertEqual(november.evaluate("el => el.style.gridColumn"), "49 / span 5")
         self.assertIn("69 scored reviews in the last year", self.page.locator(".activity-heading").inner_text())
+        self.assertIn("1 day streak", self.page.locator(".activity-heading").inner_text())  # Nov 28 active, Nov 29 empty
         self.assertEqual(self.page.locator('#review-activity [data-count="61"]').get_attribute("class"),
                          "activity-cell activity-level-5")
         zero = self.page.locator('[data-date="2026-11-29"]')
@@ -138,6 +139,11 @@ class ReviewActivityBrowserTests(unittest.TestCase):
     def test_narrow_screen_opens_on_today_and_touch_reaches_earlier_activity(self):
         self.page.set_viewport_size({"width": 390, "height": 700})
         self.page.set_content(PAGE)  # re-run the script at phone width
+        self.assertIn("1 day streak", self.page.locator(".activity-heading").inner_text())  # header stays readable
+        clipping = self.page.evaluate(
+            "(() => { const r = document.querySelector('.activity-heading').getBoundingClientRect();"
+            " return r.left < 0 || r.right > document.documentElement.clientWidth; })()")
+        self.assertFalse(clipping)
         self.assertGreater(self.page.evaluate("document.getElementById('review-activity').scrollLeft"), 0)
         self.page.evaluate("document.getElementById('review-activity').scrollLeft = 0")
         oldest = self.page.locator('[data-date="2025-11-30"]')

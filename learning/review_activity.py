@@ -22,17 +22,33 @@ def level_for(count):
 
 
 def annual_review_activity(user, *, today):
-    """This learner's scored-review counts on each of the last 365 local dates.
+    """This learner's scored-review counts on each of the last 365 local dates, plus the learner's
+    current consecutive-day streak (`streak`) of scored reviews.
 
     `today` is a date in the display timezone. One aggregation query groups
     ScoredReview.reviewed_at by local date; retained events count regardless of
-    the card's current deck, archive state or source version.
+    the card's current deck, archive state or source version. The streak anchors at
+    `today`, or at yesterday while today is still waiting for its first review, and
+    only queries past the heatmap window once the walk runs off the grid's first day.
     """
     start = timezone.make_aware(datetime.combine(today - timedelta(days=DAYS - 1), time.min))
     end = timezone.make_aware(datetime.combine(today + timedelta(days=1), time.min))
     daily = dict(ScoredReview.objects.filter(user=user, reviewed_at__gte=start, reviewed_at__lt=end)
         .values_list("reviewed_at__date").annotate(count=Count("pk")))
     first = today - timedelta(days=DAYS - 1)
+    streak = 0
+    cursor = today if daily.get(today, 0) else today - timedelta(days=1)
+    while cursor >= first and daily.get(cursor, 0):
+        streak += 1
+        cursor -= timedelta(days=1)
+    if cursor < first:  # an unbroken streak runs past the grid: count the exact earlier local days
+        earlier = (ScoredReview.objects.filter(user=user, reviewed_at__lt=start)
+            .values_list("reviewed_at__date").annotate(count=Count("pk")).order_by("-reviewed_at__date"))
+        for day, _count in earlier:
+            if day != cursor:
+                break
+            streak += 1
+            cursor -= timedelta(days=1)
     day = first - timedelta(days=first.weekday())  # grid opens on the Monday at or before the first day
     weeks, total = [], 0
     while day <= today:
@@ -55,4 +71,4 @@ def annual_review_activity(user, *, today):
     for index, month in enumerate(months):  # spans reach the next label or the end of the grid
         following = months[index + 1]["start"] if index + 1 < len(months) else len(weeks) + 1
         month["span"] = following - month["start"]
-    return {"total": total, "weeks": weeks, "months": months, "legend": LEGEND}
+    return {"total": total, "weeks": weeks, "months": months, "legend": LEGEND, "streak": streak}
