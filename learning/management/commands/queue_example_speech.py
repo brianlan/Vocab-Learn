@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
-from learning import work
+from learning import speech
 from learning.models import Card, SpeechClip
 
 
@@ -39,7 +39,7 @@ class Command(BaseCommand):
                 if options["dry_run"]:
                     continue
                 if clip is None:
-                    work.enqueue_speech(pair, backfill=True)
+                    speech.enqueue_pair(pair, backfill=True)
                     enqueued += 1
                 elif clip.state == "failed":
                     clip.state, clip.claim, clip.error, clip.error_category = "queued", uuid.uuid4(), "", ""

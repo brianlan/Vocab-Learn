@@ -18,6 +18,7 @@ from django.db.models.query import QuerySet
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from learning import authoring, providers, review, views, work
+from learning.models import WordSpeech
 from learning.models import Card, Deck, Attempt, ScoredReview, Presentation, GenerationJob, SpeechClip
 from learning.worker import run_worker
 from .test_learning import VOCAB, PAIR, audio_bytes, ready_card
@@ -164,6 +165,7 @@ class ConcurrencyTests(TransactionTestCase):
         started=time.monotonic();anchor=timezone.now()
         try:
             SpeechClip.objects.all().delete()  # the setUp fixture queued TTS; this scenario runs no speech endpoint
+            WordSpeech.objects.all().delete()
             endpoint=f"http://127.0.0.1:{server.server_port}/generate"
             with patch.dict(os.environ,{"GENERATOR_ENDPOINT":endpoint,"GENERATOR_API_KEY":"test-only",
                     "EXAMPLE_REVIEWER_ENDPOINT":endpoint,"EXAMPLE_REVIEWER_API_KEY":"test-only","ALLOW_INSECURE_PROVIDER_HTTP":"1"}):
@@ -390,6 +392,7 @@ class ConcurrencyTests(TransactionTestCase):
         started=time.monotonic(); enqueuer.start()
         try:
             SpeechClip.objects.all().delete()  # fixture pairs queued TTS; this scenario runs no speech endpoint
+            WordSpeech.objects.all().delete()
             with patch.dict(os.environ,{"AUDIO_ASSESS_ENDPOINT":f"http://127.0.0.1:{server.server_port}/judge","AUDIO_ASSESS_API_KEY":"test-only", "ALLOW_INSECURE_PROVIDER_HTTP":"1",
                            "AUDIO_ASSESS_API_MODE":"chat_completions",
                            "PATH":str(audio_dir)+os.pathsep+os.environ["PATH"] if conversion else os.environ["PATH"]}),override_settings(AUDIO_DIR=audio_dir):

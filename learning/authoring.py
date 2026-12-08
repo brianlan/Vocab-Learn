@@ -8,7 +8,7 @@ from django.db.models import F
 from django.utils import timezone
 from .models import Deck, Card, GenerationJob, Presentation, Attempt
 from .rendering import render
-from . import lexical
+from . import lexical, speech
 
 SOURCE_FIELDS = ("word", "explanation", "native_language", "target_language")
 LANGUAGE_PAIRS = {("English", "Chinese"), ("English", "Spanish"), ("Spanish", "Chinese")}
@@ -91,6 +91,7 @@ def create_prepared(deck, data):
     card = Card.objects.create(deck=deck, identity=identity(data), ready=False,
                                **data, **lexical.columns(lexical.parts(data["explanation"])))
     new_generation(card)
+    speech.enqueue_word(card.word, card.target_language)
     return card
 
 
@@ -152,10 +153,13 @@ def save_card(deck, fields, card=None, *, expected_identity=None):
                    (card.definition is None or card.explanation != data["explanation"]) else {})
     except ValueError as error:
         raise ValidationError(str(error)) from None
+    previous = (card.word, card.target_language)
     for k, v in {**data, **details}.items():
         setattr(card, k, v)
     card.identity = key
     card.save()
+    if (data["word"], data["target_language"]) != previous:
+        speech.enqueue_word(data["word"], data["target_language"])
     if reset and not card.ready:
         new_generation(card)
     return card

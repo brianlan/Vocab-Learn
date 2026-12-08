@@ -111,6 +111,30 @@ class SpeechClip(models.Model):
         indexes = [models.Index(fields=["state", "requested_at"], name="speech_queue_order")]
 
 
+class WordSpeech(models.Model):
+    key = models.CharField(max_length=64, unique=True)
+    word = models.TextField()
+    language = models.CharField(max_length=12)
+    state = models.CharField(max_length=12, default="queued")
+    backfill = models.BooleanField(default=False)
+    execution = models.PositiveIntegerField(default=1)
+    claim = models.UUIDField(default=uuid.uuid4)
+    file = models.CharField(max_length=120, blank=True)
+    requested_at = models.DateTimeField(default=timezone.now)
+    started_at = models.DateTimeField(null=True, blank=True)
+    deadline = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    provenance = models.JSONField(default=dict)
+    error = models.CharField(max_length=300, blank=True)
+    error_category = models.CharField(max_length=24, blank=True)
+    retryable = models.BooleanField(default=True)
+    # The same reference-inactivity grace as sentence clips; the age of the clip itself never retires it.
+    unreferenced_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["state", "backfill", "requested_at"], name="word_speech_queue_order")]
+
+
 class ExampleIllustration(models.Model):
     pair = models.OneToOneField(ExamplePair, on_delete=models.CASCADE, related_name="illustration")
     state = models.CharField(max_length=12, default="queued")
