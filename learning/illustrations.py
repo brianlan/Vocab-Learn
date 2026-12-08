@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from . import providers
 from .models import ExampleIllustration
-from .revisions import speech_referenced
+from .revisions import pair_referenced
 
 PROMPT_VERSION = "illustration-v2"
 CAPTION_INSTRUCTION = """Write one English scene caption for a single illustration of the supplied bilingual example pair. Use both sentences and the target expression to choose the meaning the illustration should convey.
@@ -86,7 +86,7 @@ def claim_illustration():
 
 
 def _skip_unreferenced(active, pair):
-    if speech_referenced(pair):
+    if pair_referenced(pair):
         return False
     active.update(state="skipped", claim=uuid.uuid4(), error="The example is no longer referenced.")
     return True
@@ -148,7 +148,7 @@ def publish_illustration(row_id, claim, image, checkpoint):
         temporary.unlink(missing_ok=True)
     with transaction.atomic():
         row = ExampleIllustration.objects.filter(pk=row_id, claim=claim, state="processing").first()
-        referenced = bool(row and speech_referenced(row.pair))
+        referenced = bool(row and pair_referenced(row.pair))
         if referenced:
             # The completion clock is evaluated inside the UPDATE, after SQLite grants the writer
             # lock: a lock wait that crosses the deadline can neither record Done nor backdate.
@@ -165,12 +165,12 @@ def publish_illustration(row_id, claim, image, checkpoint):
 @transaction.atomic
 def cleanup_illustrations():
     """Reclaim images whose revision lost its last reference for a full day, using the shared
-    speech reference rules; a returning reference resets the grace. Revision text and frozen
+    revision reference rules; a returning reference resets the grace. Revision text and frozen
     history stay untouched."""
     now = timezone.now()
     cutoff = now-timedelta(hours=24)
     for row in ExampleIllustration.objects.select_related("pair").all():
-        if speech_referenced(row.pair):
+        if pair_referenced(row.pair):
             if row.unreferenced_at is not None:
                 ExampleIllustration.objects.filter(pk=row.pk).update(unreferenced_at=None)
             continue

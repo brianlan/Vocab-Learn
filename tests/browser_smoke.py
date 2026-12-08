@@ -437,7 +437,7 @@ def run(options):
         page.reload(); assert page.locator("#speak").is_disabled()
         page.get_by_role("button",name="Restart question").click(); page.wait_for_selector("#review-card")
         assert page.locator("#review-card").get_attribute("data-presentation")!=pending_id
-        checked("Second Vocabulary card, neutral Skip, Cancel/refresh clock retention, explicit lost-clock restart")
+        checked("Second card, neutral Skip, Cancel/refresh clock retention, explicit lost-clock restart")
         page.evaluate("""() => {window.pending=[]; window.stopped=0; navigator.mediaDevices.getUserMedia=()=>new Promise((resolve,reject)=>window.pending.push({resolve,reject}));} """)
         page.get_by_role("button",name=re.compile("Speak")).click()
         assert page.get_by_role("button",name="Cancel",exact=True).is_visible()
@@ -489,7 +489,7 @@ def run(options):
         checked("Heatmap opens on today at phone width, taps earlier days and ignores deck/window filters")
         page.goto(deck_url);page.get_by_role("button",name="Archive deck",exact=True).click()
         page.goto(target+"/decks/")
-        page.locator("#id_name").fill("Vocabulary direction QA "+str(int(time.time())))
+        page.locator("#id_name").fill("Direction QA "+str(int(time.time())))
         page.get_by_role("button",name="Create deck").click();deck_url=page.url
         page.get_by_role("button",name="Study this deck").click()
         assert page.locator("h1").inner_text()=="Nothing to practice right now."
@@ -503,11 +503,11 @@ def run(options):
         while page.get_by_role("heading",name="Current example pair").count()==0 and time.monotonic()<deadline:
             page.wait_for_timeout(900); page.reload()
         assert page.get_by_role("heading",name="Current example pair").count()==1
-        checked("Vocabulary manual creation and actual durable Generator preparation")
+        checked("Manual card creation and actual durable Generator preparation")
         page.goto(empty_url);page.wait_for_selector("#review-card")
         assert page.url!=empty_url
         assert "<focus>" not in page.locator(".prompt").inner_text()
-        checked("Newly Ready Vocabulary enters practice from the previously empty URL")
+        checked("Newly Ready card enters practice from the previously empty URL")
         cue=page.locator(".prompt [data-selection-region]").inner_text()
         page.get_by_role("button",name=re.compile("Forgot")).click();page.wait_for_selector("#next-card")
         assert page.locator(".recall-result h3").inner_text()=="Needs a refresh"
@@ -519,15 +519,15 @@ def run(options):
             page.wait_for_timeout(900);page.reload()
         page.wait_for_selector("#review-card")
         assert page.locator(".prompt [data-selection-region]").inner_text()==cue
-        checked("Forgot Vocabulary retains its exact cue and language at the actual one-minute review")
+        checked("Forgot card retains its exact cue and language at the actual one-minute review")
         page.get_by_role("button",name=re.compile("Skip")).click()
         page.wait_for_selector("#next-card")
         assert page.locator(".answer").inner_text()=="compute"
         assert page.locator(".explanation").inner_text()=="Calculate a result using numbers, often with a computer."
         assert page.locator(".paired-examples p").count()==2
         assert "<focus>" not in page.locator(".paired-examples").inner_text()
-        page.screenshot(path=str(output/"vocabulary-back.png"),full_page=True)
-        checked("Vocabulary back retains the authored expression/English explanation and paired examples")
+        page.screenshot(path=str(output/"card-back.png"),full_page=True)
+        checked("Card back retains the authored expression/English explanation and paired examples")
         page.goto(deck_url); page.get_by_role("button",name="Archive deck",exact=True).click()
         page.screenshot(path=str(output/"library.png"),full_page=True)
         assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth")

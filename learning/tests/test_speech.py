@@ -17,7 +17,7 @@ from django.core.management import call_command
 from django.db import connections, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
-from learning import authoring, providers, review, work
+from learning import authoring, providers, review, revisions, work
 from learning.models import Attempt, Card, Deck, ExamplePair, Presentation, SpeechClip
 from learning.providers import StageError
 from .test_learning import VOCAB, PAIR, audio_bytes, ready_card
@@ -270,9 +270,9 @@ class SpeechTests(TestCase):
         # A superseded rotation candidate loses its reference; the grace starts, nothing retires yet.
         card = self.ready(self.card(word="rotation"))
         candidate = self.rotate(card)
-        self.assertTrue(work.speech_referenced(candidate))
+        self.assertTrue(revisions.pair_referenced(candidate))
         Card.objects.filter(pk=card.pk).update(rotation_token=None)  # superseded before adoption
-        self.assertFalse(work.speech_referenced(candidate))
+        self.assertFalse(revisions.pair_referenced(candidate))
         # An archived card keeps its clips; restore changes nothing.
         archived = self.ready(self.card(word="archived"))
         authoring.archive_card(archived, True)
@@ -309,7 +309,7 @@ class SpeechTests(TestCase):
         card = self.ready(self.card())
         clip = self.run_speech("target", [minimax_response()])
         Card.objects.filter(pk=card.pk).update(active_pair=None)  # abandon the revision
-        self.assertFalse(work.speech_referenced(card.active_pair))
+        self.assertFalse(revisions.pair_referenced(card.active_pair))
         work.cleanup_speech()  # the grace starts now, whatever the clip's earlier history
         self.assertTrue(SpeechClip.objects.filter(pk=clip.pk).exists())
         self.assertTrue((settings.TTS_DIR/clip.file).exists())

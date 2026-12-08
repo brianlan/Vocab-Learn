@@ -24,7 +24,7 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from learning import authoring, illustrations, providers, review, work
+from learning import authoring, illustrations, providers, review, revisions, work
 from learning.models import Attempt, Card, Deck, ExampleIllustration, SpeechClip
 from learning.providers import StageError
 from .test_learning import PAIR, VOCAB, audio_bytes, ready_card
@@ -603,7 +603,7 @@ class IllustrationTests(TestCase):
         abandoned = self.ready(self.card(word="abandoned"))
         abandoned_row = self.row(abandoned)
         Card.objects.filter(pk=abandoned.pk).update(active_pair=None)
-        self.assertFalse(work.speech_referenced(abandoned_row.pair))
+        self.assertFalse(revisions.pair_referenced(abandoned_row.pair))
         # An archived card keeps its image.
         archived = self.ready(self.card(word="archived"))
         archived_row = self.row(archived)

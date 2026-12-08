@@ -14,8 +14,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 from . import providers, lexical
 from .models import Attempt, Card, ExampleIllustration, ExamplePair, GenerationJob, SpeechClip
-from .audio_prompts import assessment_payload
-from .revisions import speech_referenced
+from .revisions import pair_referenced
 from .authoring import identity
 from .review import TERMINAL, commit_grade, grade_units, valid_presentation, defer, adopt_corrected_cue, expire_attempt, exit_attempt
 from .illustrations import enqueue_illustration
@@ -91,7 +90,7 @@ def cleanup_speech():
     now = timezone.now()
     cutoff = now-timedelta(hours=24)
     for clip in SpeechClip.objects.select_related("pair").all():
-        if speech_referenced(clip.pair):
+        if pair_referenced(clip.pair):
             if clip.unreferenced_at is not None:
                 SpeechClip.objects.filter(pk=clip.pk).update(unreferenced_at=None)
             continue
@@ -150,7 +149,7 @@ def process_speech(clip_id, claim):
     clip = SpeechClip.objects.select_related("pair__card").get(pk=clip_id)
     if clip.state != "processing" or clip.claim != claim:
         return
-    if not speech_referenced(clip.pair):
+    if not pair_referenced(clip.pair):
         clip.state, clip.claim, clip.error = "skipped", uuid.uuid4(), "The example is no longer referenced."
         clip.save(update_fields=["state", "claim", "error"])
         return
@@ -191,7 +190,7 @@ def publish_speech(clip_id, claim, sound):
         temporary.unlink(missing_ok=True)
     with transaction.atomic():
         clip = SpeechClip.objects.filter(pk=clip_id, claim=claim, state="processing").first()
-        referenced = bool(clip and speech_referenced(clip.pair))
+        referenced = bool(clip and pair_referenced(clip.pair))
         if referenced:
             # The deadline and completion clock are evaluated inside the UPDATE statement, after
             # SQLite grants the writer lock: a lock wait that crosses the deadline can neither
@@ -266,7 +265,7 @@ def process_assessment(job_id, claim):
     # The provenance transaction may wait on a writer lock and consume real window; re-bound the
     # already-selected profile against the absolute deadline before any inference is dispatched.
     p = replace(p, timeout=min(p.timeout, remaining(a.deadline)))
-    units, provenance = providers.audio_assessment(assessment_payload(a.presentation.snapshot), normalized, p)
+    units, provenance = providers.audio_assessment(a.presentation.snapshot, normalized, p)
     if not save_stage(a.pk, claim, judge_provenance=provenance):
         return
     grade = grade_units(units, a.duration, a.presentation.budget)

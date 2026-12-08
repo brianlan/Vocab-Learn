@@ -4,8 +4,8 @@ from django.db.models import F, Q
 from .models import Card, GenerationJob
 
 
-def speech_referenced(pair):
-    """Current references keep clips: the card's active pair, a pinned cue, and any completed
+def pair_referenced(pair):
+    """Current references keep media: the card's active pair, a pinned cue, and any completed
     rotation candidate carrying the current source and rotation token. Archived decks count too."""
     return (Card.objects.filter(Q(active_pair=pair) | Q(cue_pair=pair)).exists() or
             GenerationJob.objects.filter(mode="rotation", state="done", result=pair,
