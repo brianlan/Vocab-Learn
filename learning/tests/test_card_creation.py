@@ -506,7 +506,8 @@ class CardCreationTests(TestCase):
         self.assertEqual(created.json()["status_url"], detail)
         self.assertEqual(created["Location"], detail)
         duplicate = self.client.post(create_url, data=json.dumps(SOURCE), content_type="application/json", **self.headers)
-        self.assertEqual(duplicate.status_code, 200);self.assertEqual(duplicate["Location"], detail)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json()["status_url"], detail);self.assertEqual(duplicate["Location"], detail)
         self.assertEqual(self.client.get(detail, **self.headers).status_code, 200)
         self.assertEqual(
             self.client.get(f"/api/v1/vocabulary-cards/{created.json()['id']}/", **self.headers).status_code, 404)
