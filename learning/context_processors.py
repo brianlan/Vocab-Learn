@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import reverse
 from . import authoring
 from .models import Deck, LearnerPreferences
@@ -19,3 +20,7 @@ def selection_add(request):
         "create_deck_url": reverse("library"),
         "settings_url": reverse("settings"),
     }}
+
+
+def icp_notice(request):
+    return {"icp_record_number": settings.ICP_RECORD_NUMBER}

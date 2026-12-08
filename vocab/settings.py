@@ -21,7 +21,7 @@ ROOT_URLCONF = "vocab.urls"
 TEMPLATES = [{"BACKEND": "django.template.backends.django.DjangoTemplates", "DIRS": [BASE_DIR / "templates"],
               "APP_DIRS": True, "OPTIONS": {"context_processors": ["django.template.context_processors.request",
               "django.contrib.auth.context_processors.auth", "django.contrib.messages.context_processors.messages",
-              "learning.context_processors.selection_add"]}}]
+              "learning.context_processors.selection_add", "learning.context_processors.icp_notice"]}}]
 WSGI_APPLICATION = "vocab.wsgi.application"
 DATA_DIR = Path(os.getenv("APP_DATA_DIR", str(BASE_DIR / "var")))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -40,6 +40,7 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = os.getenv("DISPLAY_TIMEZONE", "Asia/Shanghai")
 USE_TZ = True
 USE_I18N = False
+ICP_RECORD_NUMBER = os.getenv("ICP_RECORD_NUMBER", "").strip()
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]

@@ -2173,3 +2173,40 @@ class UploadTransferHttpTests(LiveServerTestCase):
         self.assertEqual(ScoredReview.objects.count(),0)
         review.commit_grade(a.pk,a.claim,"E",[],"late under expired deadline")
         self.assertEqual(ScoredReview.objects.count(),0)
+
+
+@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+class FooterNoticeTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("footer-learner", password="test-password")
+
+    def test_icp_footer_is_hidden_when_unset_and_linked_on_login_and_home_when_configured(self):
+        with override_settings(ICP_RECORD_NUMBER=""):
+            anon = self.client.get(reverse("login"))
+            self.assertNotContains(anon, "beian.miit.gov.cn")
+            self.assertContains(anon, '<footer class="page-footer">Small steps. Lasting knowledge.</footer>', html=True)
+            self.client.force_login(self.user)
+            home = self.client.get(reverse("dashboard"))
+            self.assertNotContains(home, "beian.miit.gov.cn")
+
+        self.client.logout()
+        record = "沪ICP备2026066323号-1"
+        with override_settings(ICP_RECORD_NUMBER=record):
+            root = self.client.get(reverse("dashboard"), follow=True)
+            self.assertEqual(root.status_code, 200)
+            self.assertContains(
+                root,
+                f'<footer class="page-footer">Small steps. Lasting knowledge. · '
+                f'<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{record}</a></footer>',
+                html=True,
+            )
+            self.client.force_login(self.user)
+            home = self.client.get(reverse("dashboard"))
+            self.assertContains(home, f">{record}</a>")
+            self.assertContains(home, 'href="https://beian.miit.gov.cn/"')
+
+    def test_icp_footer_escapes_html_characters(self):
+        with override_settings(ICP_RECORD_NUMBER="<script>alert(1)</script>"):
+            response = self.client.get(reverse("login"))
+            self.assertNotContains(response, "<script>alert(1)</script>")
+            self.assertContains(response, "&lt;script&gt;alert(1)&lt;/script&gt;")

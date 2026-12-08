@@ -1,0 +1,8 @@
+{$PUBLIC_HOSTNAMES:?Set PUBLIC_HOSTNAMES} {
+	encode zstd gzip
+	request_body {
+		max_size 52MB
+	}
+	reverse_proxy web:8000
+	header -Server
+}
