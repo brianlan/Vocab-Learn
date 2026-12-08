@@ -11,7 +11,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.http import JsonResponse, Http404, FileResponse
 from django.shortcuts import get_object_or_404, redirect, render as page
 from django.template.loader import render_to_string
@@ -115,6 +115,39 @@ def deck_progress(user, decks):
         progress[deck.pk] = {"total": row["n"], "qualified": row["done"],
                              "percent": 100 * row["done"] // row["n"] if row["n"] else None}
     return progress
+
+
+def due_label(due, now=None):
+    """Concise due copy for the familiar-words panel, matching review.relative_due's day rounding."""
+    seconds = (due - (now or timezone.now())).total_seconds()
+    if seconds <= 0:
+        return "Due now"
+    if seconds < 86400:
+        return "Due <1d"
+    return f"Due {max(1, round(seconds / 86400))}d"
+
+
+def familiar_words(user, deck=None, limit=20):
+    """Top familiar active Ready cards with at least one ScoredReview on their current
+    source version: Normal ahead of Forgot, furthest due first, ties by exact accuracy, D/E
+    count, then card id. Respects Deck; ignores Window. One grouped read keeps card data and
+    its scores on the same database snapshot."""
+    cards = list(review.available(user, deck)
+        .filter(scoredreview__user=user, scoredreview__snapshot__source_version=F("source_version"))
+        .select_related("deck")
+        .annotate(total=Count("scoredreview__pk"),
+                  de_count=Count("scoredreview__pk", filter=Q(scoredreview__grade__in=["D", "E"])),
+                  c_count=Count("scoredreview__pk", filter=Q(scoredreview__grade="C")),
+                  ab_count=Count("scoredreview__pk", filter=Q(scoredreview__grade__in=["A", "B"]))))
+    ranked = sorted(cards, key=lambda card: (card.collection == "Forgot", -card.due.timestamp(),
+                                              -(card.de_count / card.total), -card.de_count, card.pk))[:limit]
+    now = timezone.now()
+    return [{"rank": rank, "card": card,
+             "de_count": card.de_count, "c_count": card.c_count, "ab_count": card.ab_count,
+             "accuracy": round(100 * card.de_count / card.total),
+             "due_label": due_label(card.due, now),
+             "warm": card.collection == "Forgot" or card.due <= now}
+            for rank, card in enumerate(ranked, 1)]
 
 
 def counts(user, deck=None):
@@ -547,7 +580,8 @@ def statistics(request):
         "page": Paginator(reviews.order_by("-reviewed_at"), 25).get_page(request.GET.get("page")),
         "due_count": review.available(request.user, deck).filter(due__lte=timezone.now()).count(),
         "forgot_count": review.available(request.user, deck).filter(collection="Forgot").count(),
-        "activity": review_activity.annual_review_activity(request.user, today=today)})
+        "activity": review_activity.annual_review_activity(request.user, today=today),
+        "familiar": familiar_words(request.user, deck)})
 
 
 def health(request):

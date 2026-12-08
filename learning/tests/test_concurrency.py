@@ -80,6 +80,55 @@ class ConcurrencyTests(TransactionTestCase):
                 self.assertEqual(views.deck_progress(self.user,[self.deck])[self.deck.pk],
                     {"total":after_total,"qualified":after_total,"percent":100})
 
+    def test_familiar_words_keeps_card_and_scores_on_one_read_snapshot(self):
+        self.assertEqual(connection.vendor, "sqlite")
+        self.assertFalse(connection.is_in_memory_db(), "This test requires file-backed SQLite.")
+        self.client.force_login(self.user)
+
+        for change in ("edit", "archive"):
+            with self.subTest(change=change):
+                card = ready_card(self.deck, word=f"familiar {change}")
+                p = Presentation.objects.create(user=self.user, scope_deck=self.deck, card=card,
+                    source_version=card.source_version, progress_version=card.progress_version,
+                    snapshot={"source_version": card.source_version, "word": card.word}, budget=60)
+                now = timezone.now()
+                attempt = Attempt.objects.create(presentation=p, action="speak", state="assessed",
+                    submitted_at=now, duration=2, grade="E", reason="Concurrency fixture.")
+                ScoredReview.objects.create(attempt=attempt, card=card, user=self.user, grade="E",
+                    reviewed_at=now, next_due=now + timedelta(days=2), snapshot=p.snapshot,
+                    fsrs_log={}, duration=2, budget=60)
+
+                changed = False
+                fetch_all = QuerySet._fetch_all
+
+                def change_after_read(queryset):
+                    nonlocal changed
+                    fetch_all(queryset)
+                    if not changed and queryset.model is Card and queryset.query.group_by:
+                        changed = True
+
+                        def commit_change():
+                            try:
+                                if change == "edit":
+                                    authoring.save_card(self.deck, {**VOCAB, "word": "renamed after read"}, card)
+                                else:
+                                    authoring.archive_card(card, True)
+                            finally:
+                                connections.close_all()
+
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            pool.submit(commit_change).result(timeout=5)
+
+                with patch.object(QuerySet, "_fetch_all", change_after_read):
+                    response = self.client.get("/progress/?window=all")
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(changed)
+                row = next(item for item in response.context["familiar"] if item["card"].pk == card.pk)
+                self.assertEqual(row["card"].word, f"familiar {change}")
+                self.assertEqual((row["de_count"], row["card"].ready, row["card"].archived), (1, True, False))
+                self.assertEqual(self.client.get("/progress/?window=all").context["familiar"], [])
+
     def test_two_real_connections_cannot_both_score_same_progress(self):
         first=review.submit(self.presentation(),"speak",1,"unused")
         second=review.submit(review.next_question(self.user),"speak",1,"unused")

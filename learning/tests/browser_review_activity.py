@@ -19,6 +19,16 @@ ROOT = Path(__file__).resolve().parents[2]
 CSS = (ROOT / "static/app.css").read_text()
 SCRIPT = (ROOT / "static/review-activity.js").read_text()
 PARTIAL = (ROOT / "templates/learning/review_activity.html").read_text()
+LONG_WORD = "pneumonoultramicroscopicsilicovolcanoconiosis"
+LONG_DECK = "Comprehensive Workplace Expressions & 商务英语高频表达核心词汇合集"
+LOWER_PROGRESS = f'''<div id="progress-lower" class="two-columns below">
+<section><h2 class="section-title">Review history</h2><div class="panel card-list">
+<div class="card-row"><div><span class="eyebrow">Recognition · Dec 8, 2026 · 10:00</span>
+<h3>A prompt in review history</h3><p class="quiet small">Reference: {LONG_WORD}</p></div><span class="pill">E</span></div>
+</div></section><section><h2 class="section-title">Most familiar words</h2><div class="panel card-list">
+<a class="card-row familiar-row" href="#card"><div><span class="familiar-deck">1 · {LONG_DECK}</span>
+<h3>Familiar word</h3><p class="quiet small familiar-stats">DE 2 · C 1 · AB 1 · 50% accuracy</p></div>
+<span class="pill">Due 2d</span></a></div></section></div>'''
 
 if not settings.configured:
     settings.configure(
@@ -63,8 +73,9 @@ def fixture_activity():
 
 PAGE = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        f"<style>{CSS}</style></head><body><div class=\"app-shell\"><main class=\"main\">"
+        f"<style>{CSS}</style></head><body><div class=\"app-shell\"><aside class=\"sidebar\"></aside><main class=\"main\">"
         + Template(PARTIAL).render(Context({"activity": fixture_activity()}))
+        + LOWER_PROGRESS
         + f"<script>{SCRIPT}</script></main></div></body></html>")
 
 
@@ -151,6 +162,45 @@ class ReviewActivityBrowserTests(unittest.TestCase):
         oldest.tap()
         self.assertIn("Nov 30, 2025 — 3 scored reviews", self.tip())
         self.assertEqual(self.page.locator(".activity-cell.is-active").get_attribute("data-date"), "2025-11-30")
+
+    def test_long_history_reference_and_familiar_deck_fit_at_901_and_390_pixels(self):
+        for width in (901, 390):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 900})
+                self.page.set_content(PAGE)
+                layout = self.page.evaluate("""() => {
+                    const history = document.querySelector('#progress-lower section:first-child');
+                    const familiar = document.querySelector('#progress-lower section:last-child');
+                    const historyPanel = history.querySelector('.panel');
+                    const reference = history.querySelector('.card-row p');
+                    const deck = familiar.querySelector('.familiar-deck');
+                    const pill = familiar.querySelector('.pill');
+                    return {
+                        pageWidth: document.documentElement.scrollWidth,
+                        viewport: innerWidth,
+                        history: history.getBoundingClientRect().toJSON(),
+                        familiar: familiar.getBoundingClientRect().toJSON(),
+                        panel: historyPanel.getBoundingClientRect().toJSON(),
+                        reference: reference.getBoundingClientRect().toJSON(),
+                        referenceScroll: reference.scrollWidth,
+                        referenceClient: reference.clientWidth,
+                        deckScroll: deck.scrollWidth,
+                        deckClient: deck.clientWidth,
+                        pill: pill.getBoundingClientRect().toJSON(),
+                        familiarPanel: familiar.querySelector('.panel').getBoundingClientRect().toJSON()
+                    };
+                }""")
+                self.assertEqual(layout["pageWidth"], layout["viewport"])
+                self.assertLessEqual(layout["referenceScroll"], layout["referenceClient"])
+                self.assertLessEqual(layout["deckScroll"], layout["deckClient"])
+                self.assertLessEqual(layout["reference"]["right"], layout["panel"]["right"])
+                self.assertLessEqual(layout["pill"]["right"], layout["familiarPanel"]["right"])
+                if width > 900:
+                    self.assertGreater(layout["familiar"]["left"], layout["history"]["left"])
+                    self.assertEqual(layout["familiar"]["top"], layout["history"]["top"])
+                else:
+                    self.assertEqual(layout["familiar"]["left"], layout["history"]["left"])
+                    self.assertGreater(layout["familiar"]["top"], layout["history"]["bottom"])
 
 
 if __name__ == "__main__":
