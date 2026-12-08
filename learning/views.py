@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.urls import reverse
 from urllib.parse import urlencode
 from django.views.decorators.http import require_POST, require_GET, require_http_methods
-from . import authoring, illustrations, lexical, review, review_activity, work
+from . import authoring, illustrations, lexical, review, review_activity, speech, work
 from .forms import DeckForm, CardForm, ImportForm, LearnerPreferencesForm
 from .models import Deck, Card, ExamplePair, Presentation, Attempt, ScoredReview, GenerationJob, LearnerPreferences
 from .rendering import render
@@ -332,7 +332,7 @@ def practice_audio(p, attempt):
     allowed = review.visible_sides(p, attempt)
     if not allowed:
         return {}
-    ready = work.available_speech(review.frozen_pair_id(p))
+    ready = speech.available_sentence(review.frozen_pair_id(p))
     return {side: {"side": side, "url": reverse("clip_audio", args=[p.pk, side])}
             for side in ("target", "native") if side in ready and side in allowed}
 
@@ -346,7 +346,7 @@ def clip_audio(request, presentation_id, side):
         raise Http404("This clip is not available.")
     if attempt is None and not review.valid_presentation(p):
         raise Http404("This clip is not available.")
-    clip = work.available_speech(review.frozen_pair_id(p)).get(side)
+    clip = speech.available_sentence(review.frozen_pair_id(p)).get(side)
     if not clip:
         raise Http404("This clip is not available.")
     try:

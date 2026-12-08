@@ -372,12 +372,34 @@ including explicit retries, while each successful file keeps its original synthe
 remains a candidate until a listening check on representative sentences passes; record the audition outcome in the
 release handoff. These clips are development-only until that evidence exists.
 
+### Word speech
+
+Creating a card (web form, CSV import, selection-add or the card HTTP API) and editing a card's word or target language
+durably queue one MiniMax synthesis of the word itself, keyed by the exact `(language, word)` pair: every card and deck
+that shares the pair — across learners — coalesces onto the same clip. Word clips and sentence clips share the one
+dedicated speech worker slot and the same `SPEECH_*` profile; foreground work (newly saved cards and pairs) is claimed
+before queued backfill in `(backfill, requested_at)` order. A word clip stays as long as any card carries the exact
+word and language, archived cards and archived decks included; once the last matching card is edited away or deleted,
+the clip is removed after 24 hours of inactivity under the same grace rules as sentence clips, and an orphan sweep that
+unions both tables reclaims stray MP3 files from `TTS_DIR`.
+
+To preview and then queue missing, failed or skipped word clips for a learner's active Ready cards:
+
+```sh
+docker compose exec web python manage.py queue_word_speech alice --dry-run
+docker compose exec web python manage.py queue_word_speech alice
+```
+
+The preview writes nothing and calls nothing. Queueing deduplicates by `(language, word)`, skips in-flight and
+completed work, and coalesces repeated runs; failed and skipped words are requeued and retried with the current
+profile.
+
 The worker gives speech one dedicated execution slot and prefers newly saved revisions over queued backfill, so a slow
-or failed synthesis never takes an assessment or preparation slot and fails only its own side. Finished MP3 files are
-private (`0600`) under `TTS_DIR` (default `/data/tts` in the `app_data` volume, inside the cold backup). Clips whose
-example revision keeps a reference — the card's active pair, a pinned cue, or an eligible completed rotation candidate,
-including archived cards and decks — are kept; a revision that loses every reference has its clips removed after 24
-hours of inactivity, leaving example text and frozen review history untouched.
+or failed synthesis never takes an assessment or preparation slot and fails only its own clip. Finished MP3 files are
+private (`0600`) under `TTS_DIR` (default `/data/tts` in the `app_data` volume, inside the cold backup). Sentence clips
+whose example revision keeps a reference — the card's active pair, a pinned cue, or an eligible completed rotation
+candidate, including archived cards and decks — are kept; a revision that loses every reference has its clips removed
+after 24 hours of inactivity, leaving example text and frozen review history untouched.
 
 To preview and then queue missing or failed sides for a learner's active Ready pairs:
 

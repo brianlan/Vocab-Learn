@@ -9,25 +9,36 @@ from django.db import connections
 from django.utils import timezone
 
 
+def fail_job(kind, job_id, job_claim, error):
+    """Route the failure to the owning module: sentence and word speech live below work."""
+    from .speech import fail as fail_speech
+    from .work import fail as fail_work
+    (fail_speech if kind in ("sentence", "word") else fail_work)(kind, job_id, job_claim, error)
+
+
 def execute(kind, job_id, claim, paths):
     os.setsid()
     os.environ.update(paths)
     import django
     django.setup()
     from .illustrations import process_illustration
-    from .work import process_assessment, process_generation, process_speech, fail
+    from .speech import process
+    from .work import process_assessment, process_generation
     from .providers import StageError
     def interrupted(signum, frame):
         raise StageError("worker", "Execution was stopped before completion. Retry explicitly.")
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        (process_assessment if kind == "assessment" else process_generation if kind == "generation"
-         else process_speech if kind == "speech" else process_illustration)(job_id, claim)
+        if kind in ("sentence", "word"):
+            process(kind, job_id, claim)
+        else:
+            (process_assessment if kind == "assessment" else process_generation if kind == "generation"
+             else process_illustration)(job_id, claim)
     except StageError as error:
-        fail(kind, job_id, claim, error)
+        fail_job(kind, job_id, claim, error)
     except Exception:
         # Never expose provider bodies, paths or credentials through exception strings.
-        fail(kind, job_id, claim, StageError("worker", "Processing was interrupted. Retry the fixed input or continue unassessed."))
+        fail_job(kind, job_id, claim, StageError("worker", "Processing was interrupted. Retry the fixed input or continue unassessed."))
     finally:
         connections.close_all()
 
@@ -50,9 +61,10 @@ def terminate(process, grace):
 
 def run_worker(once=False, concurrency=None):
     from .illustrations import claim_illustration, cleanup_illustrations, expire_illustration
+    from . import speech
     from .models import Attempt
     from .review import expire_attempt
-    from .work import claim_work, claim_speech, expire_generations, expire_speech, cleanup_audio, cleanup_speech, fail
+    from .work import claim_work, expire_generations, cleanup_audio
     from .providers import StageError
     context = multiprocessing.get_context("spawn")
     active = []
@@ -69,7 +81,7 @@ def run_worker(once=False, concurrency=None):
                 kind, job_id, claim, deadline, process = item
                 if not process.is_alive() or now >= deadline:
                     terminate(process, settings.WORKER_CLEANUP_GRACE_SECONDS)
-                    fail(kind, job_id, claim, StageError("worker", "Execution ended or expired before committing a result. Retry explicitly.", "timeout"))
+                    fail_job(kind, job_id, claim, StageError("worker", "Execution ended or expired before committing a result. Retry explicitly.", "timeout"))
                     active.remove(item)
             for a in Attempt.objects.filter(state__in=["submitted", "processing"], deadline__lte=now):
                 expire_attempt(a)
@@ -78,12 +90,12 @@ def run_worker(once=False, concurrency=None):
                     deadline__gt=now+timedelta(seconds=settings.ASSESSMENT_TIMEOUT_SECONDS)):
                 expire_attempt(a)
             expire_generations()
-            expire_speech()
+            speech.expire()
             expire_illustration()
             if time.monotonic()-last_cleanup >= 60:
                 cleanup_audio()
                 try:
-                    cleanup_speech()
+                    speech.cleanup()
                 except OSError as fault:
                     # A speech-storage problem must never interrupt assessments or preparation.
                     print(f"Speech cleanup stopped early ({fault.__class__.__name__}); it will retry on the next pass.",
@@ -96,9 +108,9 @@ def run_worker(once=False, concurrency=None):
                 last_cleanup = time.monotonic()
             slots = concurrency or settings.WORKER_CONCURRENCY
             paths = {"DATABASE_PATH": str(connections["default"].settings_dict["NAME"]), "AUDIO_DIR": str(settings.AUDIO_DIR), "TTS_DIR": str(settings.TTS_DIR), "ILLUSTRATIONS_DIR": str(settings.ILLUSTRATIONS_DIR)}
-            # Assessments and preparation share the main slots; speech and illustration each own
-            # one dedicated slot, so a stalled render or synthesis never delays an assessment and
-            # neither media kind is blocked by the other's or a main execution.
+            # Assessments and preparation share the main slots; sentence and word speech share one
+            # dedicated slot and illustration owns another, so a stalled render or synthesis never
+            # delays an assessment and neither media kind is blocked by the other's or a main execution.
             while sum(item[0] in ("assessment", "generation") for item in active) < slots:
                 job = claim_work()
                 if not job:
@@ -107,13 +119,13 @@ def run_worker(once=False, concurrency=None):
                 process = context.Process(target=execute, args=(*job[:3], paths))
                 process.start()
                 active.append((*job, process))
-            if sum(item[0] == "speech" for item in active) < 1:
-                clip = claim_speech()
+            if sum(item[0] in ("sentence", "word") for item in active) < 1:
+                clip = speech.claim()
                 if clip:
                     connections.close_all()
-                    process = context.Process(target=execute, args=("speech", *clip[:2], paths))
+                    process = context.Process(target=execute, args=(*clip[:3], paths))
                     process.start()
-                    active.append(("speech", *clip, process))
+                    active.append((*clip, process))
             if sum(item[0] == "illustration" for item in active) < 1:
                 row = claim_illustration()
                 if row:
@@ -127,7 +139,7 @@ def run_worker(once=False, concurrency=None):
     finally:
         for kind, job_id, claim, deadline, process in active:
             terminate(process, settings.WORKER_CLEANUP_GRACE_SECONDS)
-            fail(kind, job_id, claim, StageError("worker", "The worker stopped before completion. Retry explicitly."))
+            fail_job(kind, job_id, claim, StageError("worker", "The worker stopped before completion. Retry explicitly."))
         for signum, handler in old_handlers.items():
             signal.signal(signum, handler)
         connections.close_all()

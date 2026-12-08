@@ -24,8 +24,8 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from learning import authoring, illustrations, providers, review, revisions, work
-from learning.models import Attempt, Card, Deck, ExampleIllustration, SpeechClip
+from learning import authoring, illustrations, providers, review, revisions, speech, work
+from learning.models import Attempt, Card, Deck, ExampleIllustration, SpeechClip, WordSpeech
 from learning.providers import StageError
 from .test_learning import PAIR, VOCAB, audio_bytes, ready_card
 
@@ -487,7 +487,8 @@ class IllustrationTests(TestCase):
 
     def test_a_stalled_render_occupies_only_the_illustration_slot(self):
         card = self.ready(self.card())
-        work.claim_speech()  # a stalled speech execution occupies its dedicated slot
+        WordSpeech.objects.all().delete()  # the fixture card queued word pronunciation too; this scenario claims a sentence
+        speech.claim()  # a stalled speech execution occupies its dedicated slot
         self.assertIsNotNone(illustrations.claim_illustration())  # the render occupies its own slot
         p = review.next_question(self.user, self.deck)
         review.submit(p, "speak", 2)
@@ -698,6 +699,7 @@ class IllustrationWorkerTests(TransactionTestCase):
         ):
             _, _, card = self.prepared_card()  # the save-time enqueue needs the configured endpoint
             card.active_pair.speech_clips.all().delete()  # this illustration-only test never synthesizes
+            WordSpeech.objects.all().delete()  # nor does it pronounce words
             run_worker(once=True, concurrency=1)
         connections.close_all()
         row = card.active_pair.illustration
@@ -783,10 +785,12 @@ class IllustrationWorkerTests(TransactionTestCase):
                 override_settings(ILLUSTRATIONS_DIR=folder/"render", AUDIO_DIR=audio):
             _, _, card = self.prepared_card()
             card.active_pair.speech_clips.all().delete()  # keep this test about capacity only
+            WordSpeech.objects.all().delete()
             spoken_deck = Deck.objects.create(owner=card.deck.owner, name="Healthy")
             ready_card(spoken_deck)
             # The fixture pair queued its own speech and illustration work; this scenario isolates capacity.
             SpeechClip.objects.filter(pair__card__deck=spoken_deck).delete()
+            WordSpeech.objects.all().delete()
             ExampleIllustration.objects.filter(pair__card__deck=spoken_deck).delete()
             (folder/"render").mkdir()
             watcher.start()
@@ -843,7 +847,8 @@ class IllustrationWorkerTests(TransactionTestCase):
                 if not (render_stalled.wait(30) and judge_stalled.wait(5)):
                     return
                 connections.close_all()
-                work.enqueue_speech(late_card.active_pair)  # speech arrives late, both slots occupied
+                from learning.speech import enqueue_pair
+                enqueue_pair(late_card.active_pair)  # sentence speech arrives late, both slots occupied
                 limit = time.monotonic()+40
                 while time.monotonic() < limit:
                     connections.close_all()
@@ -867,7 +872,8 @@ class IllustrationWorkerTests(TransactionTestCase):
                                      "AUDIO_ASSESS_API_KEY": "test-only"}), \
                 override_settings(ILLUSTRATIONS_DIR=folder/"render", AUDIO_DIR=audio, TTS_DIR=folder/"tts"):
             _, _, card = self.prepared_card()
-            card.active_pair.speech_clips.all().delete()  # speech arrives late through the watcher
+            card.active_pair.speech_clips.all().delete()  # sentence speech arrives late through the watcher
+            WordSpeech.objects.all().delete()  # keep this scenario about the late pair; fixtures queued words too
             spoken_deck = Deck.objects.create(owner=card.deck.owner, name="Held")
             ready_card(spoken_deck)
             p = review.next_question(card.deck.owner, spoken_deck)

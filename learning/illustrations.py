@@ -69,7 +69,7 @@ def expire_illustration():
 
 @transaction.atomic
 def claim_illustration():
-    """Atomic claim mirroring claim_speech; new revisions are served before queued backfill. A
+    """Atomic claim mirroring speech.claim; new revisions are served before queued backfill. A
     disabled endpoint never dispatches: queued work is preserved intact for re-enabling."""
     expire_illustration()
     if not illustration_enabled():
