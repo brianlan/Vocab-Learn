@@ -347,20 +347,24 @@ def practice_word_audio(p, attempt):
     return reverse("presentation_word_audio", args=[p.pk])
 
 
+def private_audio_response(clip, unavailable):
+    if not clip:
+        raise Http404(unavailable)
+    try:
+        audio = (settings.TTS_DIR/clip.file).open("rb")
+    except FileNotFoundError:
+        raise Http404(unavailable) from None
+    response = FileResponse(audio, content_type="audio/mpeg")
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 @login_required
 @require_GET
 def card_word_audio(request, card_id):
     card = get_object_or_404(Card, pk=card_id, deck__owner=request.user)
     clip = speech.available_word(card.word, card.target_language)
-    if not clip:
-        raise Http404("This pronunciation is not available.")
-    try:
-        audio = (settings.TTS_DIR/clip.file).open("rb")
-    except FileNotFoundError:
-        raise Http404("This pronunciation is not available.") from None
-    response = FileResponse(audio, content_type="audio/mpeg")
-    response["Cache-Control"] = "private, no-store"
-    return response
+    return private_audio_response(clip, "This pronunciation is not available.")
 
 
 @login_required
@@ -372,15 +376,7 @@ def presentation_word_audio(request, presentation_id):
         raise Http404("This pronunciation is not available.")
     word = review.frozen_word(p)
     clip = speech.available_word(*word)
-    if not clip:
-        raise Http404("This pronunciation is not available.")
-    try:
-        audio = (settings.TTS_DIR/clip.file).open("rb")
-    except FileNotFoundError:
-        raise Http404("This pronunciation is not available.") from None
-    response = FileResponse(audio, content_type="audio/mpeg")
-    response["Cache-Control"] = "private, no-store"
-    return response
+    return private_audio_response(clip, "This pronunciation is not available.")
 
 
 @login_required
@@ -393,15 +389,7 @@ def clip_audio(request, presentation_id, side):
     if attempt is None and not review.valid_presentation(p):
         raise Http404("This clip is not available.")
     clip = speech.available_sentence(review.frozen_pair_id(p)).get(side)
-    if not clip:
-        raise Http404("This clip is not available.")
-    try:
-        audio = (settings.TTS_DIR/clip.file).open("rb")
-    except FileNotFoundError:
-        raise Http404("This clip is not available.") from None
-    response = FileResponse(audio, content_type="audio/mpeg")
-    response["Cache-Control"] = "private, no-store"
-    return response
+    return private_audio_response(clip, "This clip is not available.")
 
 
 @login_required

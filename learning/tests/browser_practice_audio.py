@@ -211,12 +211,12 @@ class PracticeAudioBrowserTests(unittest.TestCase):
             self.page.add_init_script(init)
         self.page.goto(ORIGIN + "/card-fixture")
 
-    def wait_for_audio(self, side, limit=30):
+    def wait_for_audio(self, side, limit=30, count=1):
         for _ in range(limit):
-            if side in self.audio_requests:
+            if self.audio_requests.count(side) >= count:
                 return
             self.page.wait_for_timeout(100)
-        self.fail(f"no {side} audio request; got {self.audio_requests}")
+        self.fail(f"fewer than {count} {side} audio requests; got {self.audio_requests}")
 
     def clock_elapsed(self):
         return self.page.evaluate("JSON.parse(localStorage.getItem('vocab-clock:p-1')).elapsed")
@@ -520,7 +520,7 @@ class PracticeAudioBrowserTests(unittest.TestCase):
                 self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
                 self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
 
-    def test_card_detail_word_playback_and_error_reporting(self):
+    def test_failed_word_source_can_be_retried_on_practice_and_card_detail(self):
         self.word_audio_status = 404
         self.load(autoplay="0")
         self.page.click('[data-action=skip]')
@@ -528,26 +528,35 @@ class PracticeAudioBrowserTests(unittest.TestCase):
         self.page.click('#back [data-play="word"]')
         self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('failed')")
         self.assertEqual(self.status_text(), "Pronunciation failed to play.")
+        self.assertEqual(self.audio_requests, ["word"])
+        self.word_audio_status = 200
+        self.page.click('#back [data-play="word"]')
+        self.wait_for_audio("word", count=2)
+        self.until("!document.querySelector('#clip-player').paused && document.querySelector('#clip-player').currentTime > 0")
+        self.assertEqual(self.audio_requests, ["word", "word"])
+        self.assertEqual(self.status_text(), "")
+        self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
 
         self.audio_requests = []
-        self.word_audio_status = 200
+        self.word_audio_status = 404
         self.load_card(init="""window.speechSynthesisReads = 0;
             Object.defineProperty(window, 'speechSynthesis', {get() {
                 window.speechSynthesisReads++; return undefined;
             }});""")
+        self.page.click('[data-play="word"] span')
+        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('failed')")
+        self.assertEqual(self.audio_requests, ["word"])
+
+        self.word_audio_status = 200
         self.assertTrue(self.page.locator("#clip-player").count())
         self.page.click('[data-play="word"] span')
-        self.wait_for_audio("word")
+        self.wait_for_audio("word", count=2)
         self.until("!document.querySelector('#clip-player').paused && document.querySelector('#clip-player').currentTime > 0")
+        self.assertEqual(self.audio_requests, ["word", "word"])
         self.assertEqual(self.page.evaluate("window.speechSynthesisReads"), 0)
         self.page.evaluate("window.dispatchEvent(new Event('pagehide'))")
         self.assertTrue(self.page.evaluate("document.querySelector('#clip-player').paused"))
-
-        self.word_audio_status = 404
-        self.page.evaluate("document.querySelector('[data-play=word]').dataset.src='/cards/2/pronunciation/'")
-        self.page.click('[data-play="word"]')
-        self.until("document.querySelector('[data-pronunciation-status]').textContent.includes('failed')")
-        self.assertEqual(self.status_text(), "Pronunciation failed to play.")
 
     def test_word_playback_survives_back_polling_and_interrupts_sentence(self):
         self.statuses = [PROCESSING_A, PROCESSING_B, ASSESSED]

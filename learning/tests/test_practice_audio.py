@@ -87,6 +87,9 @@ class PracticeAudioTests(TestCase):
         self.assertEqual(response.headers["Content-Type"], "audio/mpeg")
         self.assertEqual(set(response.headers["Cache-Control"].split(", ")), {"private", "no-store"})
         self.assertEqual(b"".join(response.streaming_content), b"word-bytes")
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.force_login(self.user)
         page = self.client.get(reverse("presentation", args=[p.pk])).content.decode()
         self.assertNotIn("data-play", page)  # fresh terminal history omits sentence and word controls
 

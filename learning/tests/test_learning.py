@@ -24,8 +24,8 @@ from django.test import TestCase, LiveServerTestCase, override_settings, Client,
 from django.db import OperationalError, connection
 from django.urls import reverse
 from django.utils import timezone
-from learning import authoring, providers, review, views, work
-from learning.models import Deck, Card, Presentation, Attempt, ExamplePair, GenerationJob, ScoredReview, LearnerPreferences
+from learning import authoring, providers, review, speech, views, work
+from learning.models import Deck, Card, Presentation, Attempt, ExamplePair, GenerationJob, ScoredReview, LearnerPreferences, WordSpeech
 from learning.providers import StageError, PROMPT_VERSIONS
 from learning.rendering import render, recall_budget
 
@@ -531,18 +531,28 @@ class LearningTests(TestCase):
         self.assertEqual(p.snapshot["reference"],card.word)
         self.assertNotIn("gloss",p.snapshot)
         self.assertEqual(p.budget,recall_budget(p.snapshot["reading_count"],PAIR["native_highlight"]))
-        # Display old frozen reviews consistently without rewriting their historical input.
-        p.snapshot.update(reference="A legacy generated native definition",gloss="A legacy generated native definition",
-                          explanation=f"/ˌmɪsʌndərˈstændɪŋ/: {card.explanation}")
-        p.snapshot.pop("pronunciations");p.snapshot.pop("synonyms")
-        p.save(update_fields=["snapshot"])
-        review.submit(p,"skip")
-        html=self.client.get(reverse("status",args=[p.pk])).json()["back_html"]
-        self.assertIn('<h2 class="answer" data-selection-region data-selection-language="English">misunderstanding</h2>',html)
-        self.assertIn(card.explanation,html)
-        self.assertIn("/ˌmɪsʌndərˈstændɪŋ/",html)
-        self.assertNotIn('data-play="word"',html)
-        self.assertNotIn("A legacy generated native definition",html)
+        word, language = p.snapshot["word"], p.snapshot["target_language"]
+        clip_name = "legacy-word.mp3"
+        clip_path = Path(self.folder.name)/clip_name
+        clip_path.write_bytes(b"ready word clip")
+        row, _ = WordSpeech.objects.get_or_create(key=speech.word_key(language, word),
+            defaults={"word": word, "language": language})
+        WordSpeech.objects.filter(pk=row.pk).update(state="done", file=clip_name)
+        with override_settings(TTS_DIR=Path(self.folder.name)):
+            self.assertIsNotNone(speech.available_word(word, language))
+            # Display old frozen reviews consistently without rewriting their historical input.
+            p.snapshot.update(reference="A legacy generated native definition",gloss="A legacy generated native definition",
+                              explanation=f"/ˌmɪsʌndərˈstændɪŋ/: {card.explanation}")
+            p.snapshot.pop("pronunciations");p.snapshot.pop("synonyms")
+            p.save(update_fields=["snapshot"])
+            review.submit(p,"skip")
+            html=self.client.get(reverse("status",args=[p.pk])).json()["back_html"]
+            self.assertIn('<h2 class="answer" data-selection-region data-selection-language="English">misunderstanding</h2>',html)
+            self.assertIn(card.explanation,html)
+            self.assertIn("/ˌmɪsʌndərˈstændɪŋ/",html)
+            self.assertNotIn('data-play="word"',html)
+            self.assertNotIn("A legacy generated native definition",html)
+            self.assertEqual(self.client.get(reverse("presentation_word_audio", args=[p.pk])).status_code, 404)
         p.refresh_from_db();self.assertEqual(p.snapshot["gloss"],"A legacy generated native definition")
 
     def test_example_correction_preserves_held_question_then_replaces_retained_cue(self):

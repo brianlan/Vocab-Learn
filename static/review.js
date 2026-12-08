@@ -51,6 +51,7 @@
     if (word) $("[data-pronunciation-status]")?.replaceChildren();
     clipRequested = true;
     if (player.dataset.src !== button.dataset.src) { player.dataset.src = button.dataset.src; player.src = button.dataset.src; }
+    else if (player.error) player.load();
     try { player.currentTime = 0; } catch (_) { /* A loading source starts from its beginning anyway. */ }
     let request;
     try { request = player.play(); }

@@ -28,7 +28,7 @@
     if (player.dataset.src !== button.dataset.src) {
       player.dataset.src = button.dataset.src;
       player.src = button.dataset.src;
-    }
+    } else if (player.error) player.load();
     try { player.currentTime = 0; } catch (_) { /* A loading source starts from its beginning. */ }
     try {
       const request = player.play();
