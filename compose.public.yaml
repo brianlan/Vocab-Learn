@@ -1,0 +1,21 @@
+x-public-app: &public-app
+  environment:
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
+    DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:?Set DJANGO_CSRF_TRUSTED_ORIGINS}
+
+services:
+  migrate:
+    <<: *public-app
+  web:
+    <<: *public-app
+  worker:
+    <<: *public-app
+  caddy:
+    environment:
+      PUBLIC_HOSTNAMES: ${PUBLIC_HOSTNAMES:?Set PUBLIC_HOSTNAMES}
+    ports: !override
+      - "${PUBLIC_BIND_IP:-0.0.0.0}:80:80"
+      - "${PUBLIC_BIND_IP:-0.0.0.0}:443:443"
+      - "${PUBLIC_BIND_IP:-0.0.0.0}:443:443/udp"
+    volumes:
+      - ./ops/Caddyfile.public:/etc/caddy/Caddyfile:ro

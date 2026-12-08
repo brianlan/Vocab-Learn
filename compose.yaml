@@ -9,6 +9,7 @@ x-app: &app
     DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
     DJANGO_ALLOWED_HOSTS: ${APP_HOSTNAME:-vocab.home.arpa},localhost,127.0.0.1
     DJANGO_CSRF_TRUSTED_ORIGINS: ${APP_ORIGIN:-https://vocab.home.arpa}
+    ICP_RECORD_NUMBER: ${ICP_RECORD_NUMBER:-}
     TRUST_PROXY: "1"
     APP_DATA_DIR: /data
     AUDIO_DIR: /audio

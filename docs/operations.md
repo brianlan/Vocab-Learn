@@ -102,6 +102,20 @@ SECONDARY_LAN_BIND_IP=10.243.80.19
 
 Compose merges the second Caddy port mapping with `LAN_BIND_IP`, keeping both addresses on `HTTPS_PORT`. Both addresses must be configured on the host. Apply with `docker compose config --quiet` and `docker compose up -d --no-deps caddy`. Future Compose commands automatically use both files through `.env`; remove the two lines to return to a single listener. Clients on either network resolve the same `APP_HOSTNAME` to the address they can reach and use the same HTTPS origin and trusted root. The web/worker processes and named data volumes do not need recreation for this change.
 
+For a public host serving automatic Let's Encrypt HTTPS across one or more domains and displaying an ICP filing link in the footer, select `compose.public.yaml` in `.env`:
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.public.yaml
+LAN_BIND_IP=0.0.0.0
+PUBLIC_BIND_IP=0.0.0.0
+PUBLIC_HOSTNAMES=www.example.com, example.com
+DJANGO_ALLOWED_HOSTS=www.example.com,example.com,localhost,127.0.0.1
+DJANGO_CSRF_TRUSTED_ORIGINS=https://www.example.com,https://example.com
+ICP_RECORD_NUMBER=
+```
+
+This override mounts `ops/Caddyfile.public` (automatic public ACME certificates without `tls internal`), exposes ports `80` and `443`, and keeps `caddy_data` / `caddy_config` persistent across restarts while leaving the internal `vocab.home.arpa` setup untouched. Setting `ICP_RECORD_NUMBER` renders a footer link to `https://beian.miit.gov.cn/` on both `/login/` and authenticated pages.
+
 Export only Caddy's public root certificate:
 
 ```sh
