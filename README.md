@@ -4,7 +4,7 @@ A browser application for continuous practice through flash cards, spoken answer
 
 V1 is implemented and available for user acceptance. The application uses Django 5.2, SQLite, FSRS and a bounded background worker, with independently configured model tasks and MiniMax defaults.
 
-Production runs on the dedicated host `192.168.71.97`; this checkout is development. The
+Production runs on `101.35.98.66` at `https://vocab.1334986.xyz`; this checkout is development. The
 [Card creation increment](docs/specs/vocabulary-creation.md) adds optional explanations, missing-detail completion
 and a user-key-authenticated creation/query interface. It is developed locally before a separately requested production release.
 The [structured-field follow-up](docs/specs/vocabulary-fields.md) separates definition, pronunciation and synonyms while

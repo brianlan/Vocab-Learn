@@ -2,8 +2,8 @@
 
 This checkout is the development environment. Application code, UI text and project documents use English.
 
-Production runs on `rlan@192.168.71.97` in `/home/rlan/projects/Vocab-Learn`, serving
-`vocab.home.arpa` through `192.168.71.97` and `10.133.109.169`.
+Production runs on `rlan@101.35.98.66` in `/home/rlan/projects/Vocab-Learn`, serving
+`https://vocab.1334986.xyz`.
 
 Develop and test against the local `vocab-learn-dev` Compose project or isolated temporary databases.
 Promote application/schema changes to production only after development verification and an explicit user deployment request.

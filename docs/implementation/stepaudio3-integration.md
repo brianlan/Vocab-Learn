@@ -42,7 +42,8 @@ Private live evidence: `/home/rlan/.local/share/vocab-learn/audio-eval/20261122-
 
 ## Production configuration after merge
 
-On `rlan@192.168.71.97`, update the existing production `.env` during the release window:
+On the production host listed in [operations](../operations.md#development-and-production), update the existing
+production `.env` during the release window:
 
 ```dotenv
 AUDIO_ASSESS_PROVIDER=stepfun

@@ -4,10 +4,9 @@ The [development specification](specs/v1.md) owns product rules. This guide desc
 
 ## Development and production
 
-Since 2026-11-06, production runs on `rlan@192.168.71.97` in `/home/rlan/projects/Vocab-Learn`.
-Its private HTTPS listeners are `192.168.71.97:443` and `10.133.109.169:443`, both serving `vocab.home.arpa`.
-Clients should resolve that hostname to the address they can reach. The migrated Caddy CA is unchanged;
-clients that already trusted it do not need a replacement certificate. Update hosts entries that still point to the old server.
+Production runs on `rlan@101.35.98.66` in `/home/rlan/projects/Vocab-Learn`, serving
+`https://vocab.1334986.xyz` with public HTTPS. The [2026-11-06 migration record](implementation/production-move-20261106.md)
+describes the earlier private-host deployment.
 
 This machine is development. Its private `.env` selects `COMPOSE_FILE=compose.yaml:compose.development.yaml`.
 The development override uses project `vocab-learn-dev`, image `vocab-learn:dev`, independent named volumes,
@@ -316,9 +315,8 @@ card = response.json()
 print(httpx.get("http://127.0.0.1:8766" + card["status_url"], headers=headers).json())
 ```
 
-After an approved production release, LAN/private-network callers use `https://vocab.home.arpa` instead and trust its
-existing private CA (`curl --cacert PATH_TO_PUBLIC_ROOT`; `httpx` with an SSL context loading that root).
-The caller's hosts/DNS maps that hostname to `192.168.71.97` or `10.133.109.169`. A browser login is unnecessary.
+After an approved production release, callers use `https://vocab.1334986.xyz` with normal public HTTPS certificate
+verification. A browser login is unnecessary.
 An API key authenticates only its owner and never substitutes for another user's ownership checks.
 
 Use **Practice** on the dashboard or **Study this deck** in a private deck. Practice is continuous: the same selected scope restores its current unfinished question, while future questions are selected as needed. There are no study runs to start, finish or resume. The dashboard remembers the latest displayed scope as its default selection.
@@ -607,7 +605,7 @@ Migration `0006_generation_execution_budget` adds nullable start times/deadlines
 
 ## Delivered cold backup and restore
 
-Run the provided host-side Python command from the production checkout on `192.168.71.97`. It uses the deployed
+Run the provided host-side Python command from the production checkout on `101.35.98.66`. It uses the deployed
 application image and Docker CLI; no extra Python packages are required. The loopback development profile has no active
 Caddy instance and is not the target of this production backup workflow.
 
