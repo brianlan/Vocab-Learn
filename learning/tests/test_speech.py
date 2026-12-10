@@ -181,14 +181,27 @@ class SpeechTests(TestCase):
             bodies.append(kwargs["json"])
             return minimax_response()
         with patch.dict(os.environ, {"SPEECH_VOICE_MANDARIN": "Chinese (Mandarin)_Other"}):
-            self.run_speech("native", record)
+            native = self.run_speech("native", record)
         body = bodies[0]
         self.assertEqual(body["model"], "speech-2.8-turbo")
         self.assertEqual(body["stream"], False)
         self.assertEqual(body["output_format"], "hex")
+        self.assertEqual(body["language_boost"], "Chinese")
         self.assertEqual(body["voice_setting"], {"voice_id": "Chinese (Mandarin)_Other", "speed": 1, "vol": 1, "pitch": 0})
         self.assertEqual(body["audio_setting"], {"sample_rate": 32000, "bitrate": 64000, "format": "mp3", "channel": 1})
         self.assertEqual(body["text"], card.active_pair.native_sentence)
+        self.assertEqual(native.provenance["language_boost"], "Chinese")
+
+    def test_spanish_word_sends_target_language_to_provider(self):
+        self.card(word="casa", target_language="Spanish")
+        kind, row_id, claim, _ = speech.claim()
+        self.assertEqual(kind, "word")
+        with patch("learning.providers.request", return_value=minimax_response()) as request:
+            speech.process(kind, row_id, claim)
+        row = WordSpeech.objects.get(pk=row_id)
+        body = request.call_args.kwargs["json"]
+        self.assertEqual((body["text"], body["language_boost"]), ("casa", "Spanish"))
+        self.assertEqual((row.state, row.provenance["language_boost"]), ("done", "Spanish"))
 
     def test_malformed_and_one_side_failures_stay_isolated(self):
         self.ready(self.card())
@@ -237,6 +250,7 @@ class SpeechTests(TestCase):
         retried = self.run_speech("target", [minimax_response(b"again")])
         self.assertEqual((retried.state, retried.execution), ("done", 2))
         self.assertEqual(retried.provenance["voice"], "English_CalmWoman")
+        self.assertEqual(retried.provenance["language_boost"], "English")
         with patch.dict(os.environ, {"SPEECH_VOICE_MANDARIN": "Chinese (Mandarin)_Other"}):
             other = self.run_speech("native", [minimax_response()])
         self.assertEqual(other.provenance["voice"], "Chinese (Mandarin)_Other")
@@ -674,13 +688,20 @@ class SpeechWorkerTests(TransactionTestCase):
         for clip in clips:
             self.assertEqual((Path(folder)/clip.file).read_bytes(), b"worker-clip")
             self.assertEqual(clip.provenance["task"], "SPEECH")
+            self.assertEqual(clip.provenance["language_boost"], clip.language)
         # The card's own word pronunciation runs through the same dedicated slot and fake provider.
         word = WordSpeech.objects.get(word=VOCAB["word"])
         self.assertEqual(word.state, "done")
         self.assertEqual((Path(folder)/word.file).read_bytes(), b"worker-clip")
         self.assertEqual(word.provenance["task"], "SPEECH")
+        self.assertEqual(word.provenance["language_boost"], "English")
         self.assertEqual(len(requests), 3)
         self.assertEqual([body["text"] for body in requests if body["text"] == VOCAB["word"]], [VOCAB["word"]])
+        self.assertEqual({body["text"]: body["language_boost"] for body in requests}, {
+            VOCAB["word"]: "English",
+            card.active_pair.target_sentence: "English",
+            card.active_pair.native_sentence: "Chinese",
+        })
         self.assertEqual({body["voice_setting"]["voice_id"] for body in requests},
                          {"English_CalmWoman", "Chinese (Mandarin)_Warm_Bestie"})
 

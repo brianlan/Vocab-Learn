@@ -379,6 +379,7 @@ Every saved Example Pair revision (initial preparation, a source edit re-run, au
 and an operator correction) durably queues one synthesis task per sentence side. Text becomes Ready immediately; each
 side becomes playable as soon as its own clip finishes. `SPEECH_*` settings are independent and default to a synchronous
 MiniMax request (`SPEECH_ENDPOINT=https://api.minimax.cn/v1/t2a_v2`, model `speech-2.8-turbo`, mono MP3 at 64 kb/s).
+Word and sentence requests set `language_boost` to the clip's language and record the value in synthesis provenance.
 `SPEECH_API_KEY` falls back to the shared `MINIMAX_API_KEY` at the MiniMax origin only. Per-language voices
 (`SPEECH_VOICE_ENGLISH`, `SPEECH_VOICE_SPANISH`, `SPEECH_VOICE_MANDARIN`) default to `English_CalmWoman`,
 `Spanish_DeterminedManager` and `Chinese (Mandarin)_Warm_Bestie`; a profile change applies to later dispatches,

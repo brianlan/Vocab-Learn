@@ -580,9 +580,9 @@ def speech_voice(language):
     return (os.getenv(entry[0]) or entry[1]).strip()
 
 
-def speech(p, text, voice):
+def speech(p, text, voice, *, language):
     """One synchronous MiniMax request returns complete mono MP3 bytes at 64 kb/s."""
-    body = {"model": p.model, "text": text, "stream": False, "output_format": "hex",
+    body = {"model": p.model, "text": text, "language_boost": language, "stream": False, "output_format": "hex",
             "voice_setting": {"voice_id": voice, "speed": 1, "vol": 1, "pitch": 0},
             "audio_setting": {"sample_rate": 32000, "bitrate": 64000, "format": "mp3", "channel": 1}}
     data = request(p, json=body)
