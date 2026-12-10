@@ -36,9 +36,10 @@ def remaining(deadline):
 class DispatchSpec:
     profile: providers.Profile
     voice: str
+    language: str
 
     def metadata(self):
-        return {**self.profile.metadata(), "voice": self.voice}
+        return {**self.profile.metadata(), "voice": self.voice, "language_boost": self.language}
 
 
 class SpeechSynthesizer:
@@ -56,10 +57,11 @@ class MiniMaxSpeechSynthesizer(SpeechSynthesizer):
     def prepare(self, language, deadline):
         profile = providers.profile("SPEECH")
         bounded = replace(profile, timeout=min(profile.timeout, remaining(deadline)))
-        return DispatchSpec(bounded, providers.speech_voice(language))
+        return DispatchSpec(profile=bounded, voice=providers.speech_voice(language), language=language)
 
     def synthesize(self, spec, text, deadline):
-        return providers.speech(replace(spec.profile, timeout=min(spec.profile.timeout, remaining(deadline))), text, spec.voice)
+        profile = replace(spec.profile, timeout=min(spec.profile.timeout, remaining(deadline)))
+        return providers.speech(profile, text, spec.voice, language=spec.language)
 
 
 DEFAULT_SYNTHESIZER = MiniMaxSpeechSynthesizer()
