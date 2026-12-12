@@ -730,3 +730,78 @@ provenance remain private evaluation metadata. Public evidence may report aggreg
 
 Run the offline checks with
 `python manage.py test learning.tests.test_audio_benchmark learning.tests.test_audio_probe learning.tests.test_providers --noinput`.
+
+#### Paired Production prompt comparison
+
+Run `scripts.compare_audio_prompts` from the development checkout as a standalone process. It uses the
+verified benchmark directory above. Retain the approved original inputs, the freeze and the FFmpeg
+version used for preparation. Keep the entire comparison on the development machine outside Git and
+CI. The runner does not start Django, create learner attempts or change the application prompt bundle.
+
+Create `prompts.json` in `BENCHMARK_DIR` with exactly two objects named `baseline` and `candidate`.
+Each must have a distinct `version` and the exact Production system prompt string in `text`.
+Use the version and text from the corresponding source revision, including whitespace. Version names
+accept letters, digits, dots, hyphens and underscores. This example shows the file shape with artificial
+text for offline testing.
+
+```json
+{
+  "baseline": {"version": "example-v1", "text": "First disposable prompt."},
+  "candidate": {"version": "example-v2", "text": "Second disposable prompt."}
+}
+```
+
+Plan offline first. No credentials or network access are needed. Repeat the same command to inspect
+progress or recover the current report without dispatching requests.
+
+```sh
+umask 077
+python -m scripts.compare_audio_prompts "$BENCHMARK_DIR" --seed 65
+```
+
+The runner rechecks the complete freeze, encodes each WAV as MP3 and pins the expected StepAudio
+request before any paid work. It stores the seed, profile, reviewed manifest digest, versioned prompt
+digests, trial order and input hashes in the private `comparison.json`. The plan has 144 distinct
+trials, 72 per variant. Each of three shuffled blocks contains all 24 adjacent pairs. Each prompt
+goes first in 12 pairs per block, reversing that order for each response in the next block.
+The two variants share a `paired_sha256` digest over the user message and model settings. Their
+`request_sha256` digests include the different system messages. The runner checks the actual request
+against the plan before sending it through the application's transport. Only the selected system
+prompt, grading fields, expected unit IDs and MP3 enter the model request.
+
+**Reserve paid execution for the approved 144-trial comparison.** Use the audio task key from
+the private development environment. Never put a key in a command, a prompt file or Git. The
+runner requires StepFun Chat Completions at `https://api.stepfun.com/v1/chat/completions`, model
+`stepaudio-3-chat-preview`, 8192 output tokens and provider-default reasoning. Blank endpoint and
+model overrides select those defaults. The configured task timeout must allow at least 15 seconds.
+Each trial has a 15-second budget including encoding. Run the following only for the approved live
+comparison with the reviewed prompts.
+
+```sh
+umask 077
+export AUDIO_ASSESS_PROVIDER=stepfun AUDIO_ASSESS_API_MODE=chat_completions
+export AUDIO_ASSESS_ENDPOINT= AUDIO_ASSESS_MODEL= AUDIO_ASSESS_MAX_COMPLETION_TOKENS=8192
+export AUDIO_ASSESS_TIMEOUT_SECONDS=15
+python -m scripts.compare_audio_prompts "$BENCHMARK_DIR" --seed 65 --live
+```
+
+The private file also holds results keyed by trial ID, including elapsed time, the validated outcome,
+final feedback and safe error category. One process locks the directory and saves each reservation
+before dispatch. An interruption leaves any unresolved reservation marked `started`. Inspect the
+offline report first. An explicit subsequent `--live` with the identical plan will run only the
+previously unstarted trials. It skips every reserved trial, including failures and uncertain requests.
+Never remove, reset or copy the record to run spent trials again. There are no automatic retries,
+fallback models or replacement trials.
+
+The JSON printed to stdout contains anonymous IDs and aggregate evidence. It lists gains, regressions,
+drops from three hits to two, per-response instability, technical failures, interrupted trials and
+unrun IDs. Each fully observed response needs two exact label matches out of three. Timeout, transport
+and invalid judgments count as misses. The invalid-output category includes unassessable audio.
+Group counts include only pairs with both variants finished. Any unfinished trial makes the verdict
+`incomplete`. An `improved` verdict requires a net gain among the nine targeted responses, no decline
+in either target group and zero lost passes across all 24. A `perfect_baseline_tie` shows no observed
+regression with improvement unproven. Offline success means the plan or report was generated.
+Live mode exits successfully only for `improved`.
+
+Run the disposable tests with
+`python manage.py test learning.tests.test_audio_comparison learning.tests.test_audio_benchmark learning.tests.test_audio_probe learning.tests.test_providers --noinput`.
