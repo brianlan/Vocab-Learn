@@ -80,7 +80,7 @@ class SelectionTests(TestCase):
                     source.select_tasks(database, selector)
 
 
-class BenchmarkTests(TestCase):
+class BenchmarkFixture(TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -117,6 +117,8 @@ class BenchmarkTests(TestCase):
         self.key.write_text("\n".join(lines))
         self.selection.write_text(json.dumps(self.records))
 
+
+class BenchmarkTests(BenchmarkFixture):
     def test_offline_review_freeze_and_verification(self):
         original = (self.incoming / "01.wav").read_bytes()
         with patch("socket.socket.connect", side_effect=AssertionError("Network")), \
