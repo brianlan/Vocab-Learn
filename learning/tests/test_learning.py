@@ -717,6 +717,8 @@ class LearningTests(TestCase):
         """VOCAB-GRADING / UNIT-IDENTITY / CLOCK-BOUNDARY."""
         for duration, expected in [(11.99,"E"),(12,"E"),(12.01,"D")]:
             self.assertEqual(review.grade_units([{"outcome":"complete"}],duration,12),expected)
+            self.assertEqual(review.grade_units([{"outcome":"partial"}],duration,12),"C")
+            self.assertEqual(review.grade_units([{"outcome":"incorrect"}],duration,12),"B")
         for duration in [2,60]:
             self.assertEqual(review.grade_units([{"outcome":"partial"},{"outcome":"complete"}],duration,12),"C")
             self.assertEqual(review.grade_units([{"outcome":"partial"},{"outcome":"incorrect"}],duration,12),"B")
