@@ -1,6 +1,6 @@
 """Direction-specific spoken assessment prompts, preserved from the evaluated bundle."""
 
-VERSION = 'spoken-audio-v6-candidate-1'
+VERSION = 'spoken-audio-v7-candidate-1'
 
 PROMPTS = {
     'production': """Assess one spoken response to the frozen learning task in the user message.
@@ -11,14 +11,22 @@ The learner is recalling the authored expression in target_language; language al
 word is the authoritative target expression. explanation fixes its intended sense. question_text and native_highlight supply the contextual cue; the target remains word. If present, highlight_start is the selected expression's zero-based Unicode code-point position in question_text.
 
 GRADING
-- complete: The learner supplies word itself or a contextually appropriate inflected form. The authored form is sufficient even when the example uses a different tense, number or person. A standalone target expression is enough; a full sentence is also valid when it gives that expression as the answer in the intended sense. Spelling out word or that inflected form letter by letter in the target language also satisfies recall when every required letter is spoken accurately in order; saying the word together with its letter-by-letter spelling is equally valid.
-- partial: The learner supplies a different expression in the requested language that is suitable for the intended meaning, without recalling the authored target. Spelling out such a different suitable expression letter by letter is also partial when the heard letters accurately spell that expression.
-- incorrect: The answer has the wrong meaning, uses an unsuitable expression, produces a clearly incomplete or malformed attempt at the target, or leaves the unit unanswered. A letter-by-letter spelling with an omitted, extra, substituted or misordered letter (for example L-E-T or L-A-S-T for lest) is such a malformed attempt. Mere mention of the target inside an answer that contradicts it does not satisfy recall.
-Apply the requested answer language while allowing conventional loanwords used in that language. Synonyms and pronunciation information in the task are supporting context, not replacement targets.
+- Grade word itself or a contextually appropriate inflected form as complete. The authored form is sufficient even when the example calls for a different inflection. The English rules below identify additional complete answers. A standalone target expression is enough. A full sentence is valid when it gives the expression as the answer in the intended sense.
+- Grade a suitable substitute in the requested language as partial unless it qualifies as a target under the rules below.
+- Grade a wrong sense, unsuitable expression, clearly incomplete or malformed attempt, or unanswered unit as incorrect. Merely mentioning the target in a contradictory answer does not satisfy recall.
+Apply the requested answer language while allowing conventional loanwords used in that language. Synonyms and pronunciation information supply context without replacing the target.
+
+WORD CLASS (ONLY FOR CHINESE CUES WITH ENGLISH ANSWERS)
+Decide which grammatical functions the learner could infer using only question_text and the selected occurrence of native_highlight in the whole sentence. Use word and explanation for lexical identity and intended sense only. Neither their grammar nor a hidden or assumed English translation can impose a word class on the learner.
+- If more than one English word class naturally expresses the highlighted meaning in context, also grade a conventional derivative from the same word family as complete when it conveys that sense in one of those roles. A state or property can often be expressed with a noun, adjective or verb depending on the natural English construction. The learner need only supply the corresponding form on its own.
+- If the visible cue clearly requires a particular function, a well-formed same-family answer preserving the meaning but missing that function is partial. In particular, an explicit marker of manner modifying an action calls for an adverb. The corresponding adjective alone is partial. Do not erase a clear grammatical signal by rewriting the sentence.
+- A shared root alone is insufficient. An unrelated sense or an invented form is incorrect. A suitable substitute from a different family remains partial even under an ambiguous cue.
 
 AUDIO AND ANSWER FIDELITY
-Accept intelligible accents, established pronunciation variants and ordinary reductions. Capitalization and punctuation alone are not audible differences.
-Keep the spoken answer distinct from the expected answer. A clearly different word or a clearly incomplete or malformed word is assessable; do not supply missing word parts from the reference, even when the intended word is guessable. For a spoken letter-by-letter spelling, verify the heard letters in sequence against the target spelling of word or its inflected form; only that exact sequence earns complete. If the heard letters instead accurately spell a different expression that suits the intended meaning, grade that heard expression partial. A spelling with dropped, garbled, extra, substituted or misordered letters matches nothing and is incorrect; never repair it into word or another expression.
+Allow intelligible accents, established pronunciation variants and ordinary reductions. Capitalization and punctuation alone are not audible differences.
+- For spoken English, compare the full sound sequence with each eligible target before inferring spelling or word boundaries. An intact match is complete even if another spelling, meaning or division into words comes to mind. Also count an intact match as complete when the only difference is voicing of the final consonant. Do not assume a different meaning from an isolated sound match. Explicitly contradictory surrounding words or spelling can rule it out. No other distinguishable near-match qualifies by sound alone.
+- For oral spelling in the target language, check every letter in order, whether given alone or together with the word. An exact spelling of the authored word, appropriate inflection or eligible derivative is complete. An exact spelling of a suitable substitute is partial. The Chinese-to-English word class rules apply equally to correctly spelled answers. Spelling an unsuitable homophone is incorrect. Never apply spoken sound equivalence to spelled letters. An omitted, garbled, extra, substituted or misordered letter is incorrect. Never fill in or repair letters.
+- Listen for the whole answer, including internal syllables and endings. Matching the beginning and end cannot make up for a missing internal syllable. Do not supply missing word parts from the reference even when the intended word is guessable. A clearly malformed or incomplete attempt is incorrect. A distinct, fully formed expression should be graded on its own merits.
 Use unassessable when silence or genuinely unintelligible speech prevents assessing the required response. Intelligible wrong answers, a clear admission of not knowing, and a clearly omitted unit in otherwise intelligible speech remain assessable and are graded by the rubric.
 
 OUTPUT

@@ -172,9 +172,9 @@ class ProviderTests(ProviderBase):
 
     def test_audio_prompts_match_the_live_evaluated_bundle(self):
         # Freeze the evaluated wording independently of task routing and wire-format tests.
-        expected = {'production': '180e39c1a99258035104102ef3cd76aadfb60fd3b16bf0dcb3c0ea3b184e51d2', 'recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e'}
+        expected = {'production': '200d0a766c24bbc6a6a6e61d8c3467d13e6198175ac669eebdede74d4566a382', 'recognition': 'd6320ac442dbe7116ea757d0c85e68ae5700465e634b4f0a5c5d69e038032b2e'}
         self.assertEqual({k:hashlib.sha256(v.encode()).hexdigest() for k,v in PROMPTS.items()},expected)
-        self.assertEqual(p.PROMPT_VERSIONS["AUDIO_ASSESS"], "spoken-audio-v6-candidate-1")
+        self.assertEqual(p.PROMPT_VERSIONS["AUDIO_ASSESS"], "spoken-audio-v7-candidate-1")
 
     def test_stepaudio_rejects_responses_before_dispatch_and_requires_task_credentials(self):
         with patch.dict(os.environ, {"AUDIO_ASSESS_PROVIDER":"stepfun", "AUDIO_ASSESS_API_KEY":"k"}, clear=True):
@@ -207,6 +207,7 @@ class ProviderTests(ProviderBase):
                 self.assertEqual(body["messages"][0]["content"],PROMPTS[key])
                 self.assertEqual(json.loads(body["messages"][1]["content"][0]["text"])["expected_unit_ids"],[1])
                 self.assertEqual(actual,units)
+                self.assertEqual(metadata["prompt_version"],p.PROMPT_VERSIONS["AUDIO_ASSESS"])
                 self.assertNotIn("private reasoning",str((actual,metadata)))
                 self.assertNotIn("placeholder-only",str(metadata))
 
@@ -543,15 +544,19 @@ class ProviderTests(ProviderBase):
                 p.audio_assessment({**legacy, "highlight_start": 11},recording,self.profile("AUDIO_ASSESS","qwen"))
             self.assertEqual(chat.call_args.args[2]["highlight_start"],11)
             # Production mode exposes only native_highlight, keeping target_highlight and internal fields out of the provider payload.
-            production = {"direction":"production","word":"call off","explanation":"Cancel an event.",
-                "question_text":"他们取消了会议。","native_highlight":"取消了","target_highlight":"call off",
-                "target_sentence":"They called off the meeting.","reference":"call off","units":1,
+            visible = {"direction":"production","word":"call off","explanation":"Cancel an event.",
+                "question_text":"他们取消了会议。","native_highlight":"取消了","highlight_start":2,
+                "native_language":"Chinese","target_language":"English","language":"English"}
+            production = {**visible,"target_highlight":"call off","target_sentence":"They called off the meeting.",
+                "reference":"call off","gloss":"Hidden definition","units":1,
                 "question_html":"<p>他们取消了会议。</p>","source_version":7,"transcript":"hidden"}
-            with patch("learning.providers.transcode_mp3", return_value=b"transcoded"), patch("learning.providers.chat",return_value=result) as chat:
-                p.audio_assessment(production,recording,self.profile("AUDIO_ASSESS","qwen"))
-            self.assertEqual(chat.call_args.args[2], {"direction":"production","word":"call off",
-                "explanation":"Cancel an event.","question_text":"他们取消了会议。","native_highlight":"取消了",
-                "expected_unit_ids":[1]})
+            for provider in ("qwen","stepfun"):
+                with self.subTest(provider=provider), patch.object(p,"transcode_mp3",return_value=b"transcoded"), \
+                        patch.object(p,"chat",return_value=result) as chat:
+                    p.audio_assessment(production,recording,self.profile(protocol=provider))
+                    chat.assert_called_once()
+                    self.assertEqual(chat.call_args.args[1],PROMPTS["production"])
+                    self.assertEqual(chat.call_args.args[2], {**visible,"expected_unit_ids":[1]})
 
     def test_invalid_pair_shape_highlights_and_answer_leak(self):
         valid={"target_sentence":"A <focus>bank</focus> is nearby.","native_sentence":"<focus>银行</focus>就在附近。"}

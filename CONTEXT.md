@@ -59,10 +59,10 @@ The assessment of one interaction with a card, distinct from the user's long-ter
 Fulfillment of the current review goal: a conventional equivalent lexical meaning during Recognition or the required target expression during Production. Recognition does not require expanding a correct equivalent word into an exhaustive definition.
 
 **Partial Recall**:
-Retrieval that establishes relevant meaning but leaves the current review goal incomplete, including a suitable substitute for a required target expression.
+Retrieval that establishes relevant meaning but leaves the current review goal incomplete. This includes a suitable substitute or a same-family English answer that conveys the right meaning but misses a grammatical function clearly required by the Chinese cue.
 
 **Target Recall**:
-Retrieval of the authored target expression, including genuinely equivalent spelling or contextually correct word-form variants.
+Retrieval of the authored expression or an appropriate inflection. An intact spoken English match also counts across spellings, word boundaries or final-consonant voicing alone. When a Chinese cue leaves the English word class open, a conventional form from the same word family with the intended sense also counts. Oral spelling always requires the exact letter sequence of an eligible form.
 
 **Meaning Recall**:
 Retrieval of the intended meaning through a synonym or paraphrase in a task requiring a particular target expression.

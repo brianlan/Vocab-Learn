@@ -204,14 +204,18 @@ The current Generator prompt is tracked as `lexical-pair-v7-a`: the original sco
 learner-task context required by the example quality review (Recognition shows only the target sentence;
 Production shows only the native sentence, with the explanation and target counterpart hidden). It is distinct from the
 earlier unpromoted experimental `lexical-pair-v6` and from D2. Audio assessment selects
-`spoken-audio-v6-candidate-1` in `learning/audio_prompts.py`: Recognition reuses the evaluated
-`spoken-audio-v5-candidate-1` recognition prompt byte-for-byte, while Production combines it with accurate
-letter-by-letter oral spelling of the target and has been verified offline only; the live comparison figures
-below were measured against the v5 bundle, not this candidate. The frozen task selects one system prompt; they are never concatenated.
-Production accepts the authored target itself or an appropriate form; Recognition accepts conventional
-native-language meanings. Existing A–E mapping, timing and progress rules remain application-owned.
+`spoken-audio-v7-candidate-1` in `learning/audio_prompts.py`. Each execution records that bundle version
+and uses one direction-specific system prompt. Recognition keeps the v5 wording byte-for-byte.
+Production accepts intact spoken English matches across spelling, word boundaries and differences limited
+to final-consonant voicing. A Chinese cue that leaves the English word class open also permits a
+conventional same-family form in the intended sense. Oral spelling still requires the exact letters of
+an eligible form. The application continues to control A–E mapping, timing and progress.
 
-The [StepAudio comparison](implementation/stepaudio3-prompt-experiment.md) recorded 25/25 expected primary
+The [paired Production comparison](implementation/production-grading-v7.md) records the v6 and v7
+prompt hashes, StepAudio results and limitations. New executions pick up the bundle when released.
+Completed assessments retain their saved judgments and provenance.
+
+The earlier [v5 StepAudio comparison](implementation/stepaudio3-prompt-experiment.md) recorded 25/25 expected primary
 judgments and 15/16 expected control results, with one timeout. Reasoning was present and some feedback described
 `dissect` as `dissected`; this is selected-sample evidence, not guaranteed accuracy. Qwen/Doubao remain selectable;
 their unchanged transport options do not establish grading parity with StepAudio under the new prompts.
