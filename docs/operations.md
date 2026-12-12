@@ -649,3 +649,84 @@ python tests/browser_smoke.py --access-file /private/access.json --audio /privat
 ```
 
 `scripts/probe_providers.py --live --output /private/results.json` explicitly opts into paid public-fixture model probes; its generation checks run the full reviewed pipeline (generation plus one Example Quality Review call). `--task audio|generator` limits the task; `--audio-dir` supplies case-named spoken recordings, one `<CASE>.wav` per audio case (for example `RECOGNITION-CHINESE.wav`); missing case files are reported as `missing-audio` without a paid call. The audio report records outcomes, feedback and the expected utterance for human review; judgment-only responses have no transcript. The probe inherits the process environment, so each provider/API-mode combination is probed by exporting `AUDIO_ASSESS_PROVIDER` and `AUDIO_ASSESS_API_MODE` (with an explicit `AUDIO_ASSESS_ENDPOINT` updated to the matching path when one is configured) before an audio run; each result's recorded profile includes the selected `api_mode`, so live evidence stays attributable to the exact combination and is never claimed for an unprobed one. `scripts/probe_generation.py --live --output /private/raw.json` collects raw Generator outputs for explicit human review, and `scripts/probe_generation.py --live --review` runs the clearly identified full reviewed pipeline over the regression corpus. The raw and reviewed modes are separate evaluations; never compare raw results against reviewer verdicts. Human microphone/Edge/client-trust checks remain separate from synthetic/headless evidence.
+
+### Private Production audio benchmark
+
+Run from the project root with Python 3.11, the application dependencies and FFmpeg. Preparation works offline.
+The [single-call audio probe](../scripts/probe_providers.py) uses a separate public case set. Keep the private
+benchmark on the development machine outside Git. Never include its inputs, manifests, hashes, recordings,
+per-response outputs or local paths in CI artifacts, issues or PRs.
+
+#### Private inputs
+
+Set `BENCHMARK_DIR` to an existing owner-only directory (mode 0700) outside all checkouts. Use a fresh directory
+for each new benchmark. Set `umask 077` before writing any private file.
+
+| Input | Contents |
+| --- | --- |
+| `case-key.md` | The approved Markdown table with columns `ID`, `Response`, `Delivery`, `Target`, `Expected`, `Source` in order. Use outer pipes, two-digit IDs 01–24, `speak` or `spell` (uppercase letters separated by hyphens), `complete` / `partial` / `incorrect`, and source A or B. |
+| `owners.json` | A private JSON object mapping A and B to the two authorized usernames. |
+| `incoming/` | One original human recording for each ID 01–19, with the ID as filename stem and `.m4a` or `.wav` extension. |
+| Second table in `case-key.md` | Columns `ID` and `File` for 20–24. The WAV paths are relative to the private parent directory containing the benchmark and earlier human evaluation folders. |
+
+The ten distinct targets per source include four paired tasks. IDs 04/18, 06/17, 09/19 and 23/24 share the
+same source and target within each pair. The five phonetic cases are 01–05. The four word-class cases are
+06–08 and 17. The other 15 are controls. Only the approved private key assigns labels and delivery
+modes to individual responses. Preparation checks the totals of 16 complete, 4 partial and 4 incorrect
+responses, with 20 spoken and 4 spelled answers.
+
+#### Read-only task selection
+
+Use only the authorized cards. The selector reads the active pair at the current source revision in one
+read-only SQLite transaction. Set `DATABASE_PATH` to the existing authorized database in the source environment.
+For a local source, run the following in Bash with tracing disabled.
+
+```bash
+set -euo pipefail
+umask 077
+: "${BENCHMARK_DIR:?}" "${DATABASE_PATH:?}"
+selection=$(mktemp "$BENCHMARK_DIR/selected.XXXXXXXX")
+python -m scripts.prepare_audio_benchmark selectors "$BENCHMARK_DIR" |
+  python -m scripts.benchmark_sources > "$selection"
+mv -- "$selection" "$BENCHMARK_DIR/selection.json"
+```
+
+For a remote source, run only the second Python process inside the authorized application container, using
+its existing database path. Stream the selector JSON into that process over SSH and redirect its output
+locally. The helper can run from reviewed source via `python -B -c` in the container's application directory.
+Keep audio, labels and earlier results on the development machine. Never copy the live database.
+The two pipe endpoints carry private data. Keep both out of logs. Missing and ambiguous active pairs
+stop selection. Resolve them against the approved cue before continuing.
+
+#### Review, freeze and verify
+
+```bash
+python -m scripts.prepare_audio_benchmark review "$BENCHMARK_DIR"
+```
+
+Inspect `review/manifest.json` privately. Compare each definition, cue, selected position and sense with
+the approved task. Listen to all 24 normalized WAVs, including the historical clips. Check their human
+provenance against the source records, including deliberate errors and spelled answers. Confirm each
+delivery mode and expected label by listening before freezing. Neither aggregate counts nor automatic
+transcription can establish that a recording matches its label.
+Keep the SHA-256 of the reviewed manifest in the private environment as `REVIEWED_SHA256`.
+
+Repeat the read-only selection before freezing to detect rotation or source edits. The offline commands
+compare the local selection, key, original bytes and normalized files with the reviewed inputs.
+They never query the live application. A mismatch requires a fresh review.
+
+```bash
+python -m scripts.prepare_audio_benchmark freeze "$BENCHMARK_DIR" --reviewed "$REVIEWED_SHA256"
+python -m scripts.prepare_audio_benchmark verify "$BENCHMARK_DIR"
+```
+
+A successful freeze promotes the complete review directory to `frozen/` without overwriting a previous freeze.
+It contains 24 mono 16 kHz PCM WAVs, `manifest.json` and `manifest.sha256`. Retain the original inputs and
+the FFmpeg version for repeat verification. The manifest stores each task once, keyed by its first response ID.
+Each task entry also retains a digest of the authorized owner and target. A change to that binding
+invalidates the review even if the revision and visible fields still match. Only the projected `task`
+object and corresponding WAV are grading inputs. The digest, revision, labels, delivery modes and
+provenance remain private evaluation metadata. Public evidence may report aggregate counts and readiness.
+
+Run the offline checks with
+`python manage.py test learning.tests.test_audio_benchmark learning.tests.test_audio_probe learning.tests.test_providers --noinput`.
