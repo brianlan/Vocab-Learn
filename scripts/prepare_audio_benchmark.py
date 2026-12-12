@@ -45,7 +45,10 @@ def encode(value):
 
 
 def private_directory(path):
-    root = path.resolve(strict=True)
+    try:
+        root = path.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        raise InvalidBenchmark("Cannot resolve private directory.") from None
     if (not root.is_dir() or root.stat().st_mode & 0o077 or
             any((parent / ".git").exists() for parent in (root, *root.parents))):
         raise InvalidBenchmark("Use an owner-only directory outside Git.")
@@ -159,10 +162,13 @@ def recordings(root, older):
         files[case] = path
     for case, relative in older.items():
         path = root.parent / relative
-        with recording_access(case):
-            if (Path(relative).is_absolute() or not path.resolve().is_relative_to(root.parent)
-                    or path.suffix.lower() != ".wav"):
-                raise InvalidBenchmark(f"{case}: invalid historical recording path.")
+        try:
+            valid = (not Path(relative).is_absolute() and path.suffix.lower() == ".wav"
+                     and path.resolve().is_relative_to(root.parent))
+        except (OSError, RuntimeError, ValueError):
+            valid = False
+        if not valid:
+            raise InvalidBenchmark(f"{case}: invalid historical recording path.")
         files[case] = path
     missing = []
     for case in IDS:

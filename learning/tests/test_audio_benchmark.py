@@ -215,6 +215,22 @@ class BenchmarkTests(TestCase):
         with patch.object(Path, "read_bytes", denied):
             self.assert_review_error("01: cannot access recording.")
 
+    def test_cli_redacts_symlink_loops_in_directory_and_historical_recording(self):
+        loop = self.root.parent / "private-loop"
+        loop.symlink_to(loop)
+        self.key.write_text(self.key.read_text().replace("20.wav", "private-loop/20.wav"))
+        for action, directory, message in (
+                ("selectors", loop, "Cannot resolve private directory."),
+                ("review", loop, "Cannot resolve private directory."),
+                ("review", self.root, "20: invalid historical recording path.")):
+            with self.subTest(action=action, message=message):
+                result = subprocess.run([sys.executable, "-m", "scripts.prepare_audio_benchmark",
+                                         action, str(directory)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, message + "\n")
+        self.assertFalse((self.root / "review").exists())
+
     def test_missing_duplicate_and_unreadable_files_do_not_publish(self):
         first = self.incoming / "01.wav"
         (self.incoming / "01.m4a").write_bytes(b"duplicate")
