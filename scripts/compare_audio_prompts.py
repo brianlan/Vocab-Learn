@@ -128,6 +128,8 @@ def assess(trial, task, wav, prompt, profile):
         reason = units[0]["reason"]
         if profile.key in reason or re.search(r"</?think(?:ing)?\b", reason, re.IGNORECASE):
             raise providers.StageError(profile.task, "Unsafe feedback.")
+        # Reject unpaired surrogates as invalid output before committing the judgment to the UTF-8 record.
+        reason.encode("utf-8")
         outcome, feedback = units[0]["outcome"], reason
     except providers.StageError as failure:
         error = failure.category if failure.category in ERRORS else "invalid_output"

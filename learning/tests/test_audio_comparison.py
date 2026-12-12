@@ -147,6 +147,8 @@ class ComparisonTests(BenchmarkFixture):
                 return answer("complete", "<think>hidden reasoning</think>")
             if len(captured) == 5:
                 return answer("complete", profile.key)
+            if len(captured) == 6:
+                return answer(row["expected"], "Malformed feedback: \ud800")
             return answer(row["expected"])
 
         original_prompt = providers.assessment_prompt
@@ -156,10 +158,19 @@ class ComparisonTests(BenchmarkFixture):
         self.assertIs(providers.assessment_prompt, original_prompt)
         self.assertEqual(captured, [t["trial_id"] for t in trials])
         self.assertEqual(len(captured), 144)
-        self.assertEqual(report["failure_counts"], {"timeout": 1, "invalid_output": 4})
+        self.assertEqual(report["failure_counts"], {"timeout": 1, "invalid_output": 5})
+        self.assertEqual(report["finished"], 144)
+        self.assertEqual(report["interrupted"], [])
+        self.assertEqual(report["unrun"], [])
         self.assertEqual(report["groups"]["total"]["candidate"], 24)
         self.assertEqual(report["verdict"], "perfect_baseline_tie")
         private = self.path.read_text()
+        malformed = json.loads(private)["results"][5]
+        self.assertEqual(malformed["trial_id"], trials[5]["trial_id"])
+        self.assertEqual((malformed["status"], malformed["dispatched"], malformed["error"]),
+                         ("finished", True, "invalid_output"))
+        self.assertIsNone(malformed["outcome"])
+        self.assertIsNone(malformed["feedback"])
         self.assertIn("Private final feedback.", private)
         for secret in ("hidden reasoning", "dummy-private-key", "sensitive exception", "ignored extra"):
             self.assertNotIn(secret, private)
@@ -248,6 +259,20 @@ class ReportTests(TestCase):
                 self.assertEqual(report["verdict"], "regression")
                 self.assertFalse(report["improved"])
                 self.outcomes(lost, "candidate", "complete", "complete")
+
+    def test_timeout_is_a_finished_miss_but_only_conflicting_judgments_are_unstable(self):
+        key = trial_id("08", "candidate", 2)
+        self.results[key].update(outcome=None, error="timeout")
+        report = self.report()
+        self.assertEqual(report["cases"]["08"]["candidate"],
+                         {"finished": 3, "matches": 2, "passed": True, "unstable": False})
+        self.assertEqual(report["failure_counts"], {"timeout": 1})
+        self.assertEqual(report["failures"], {key: "timeout"})
+        self.assertEqual(report["drops_3_to_2"], ["08"])
+        self.outcomes("08", "candidate", "partial")
+        conflicting = self.report()["cases"]["08"]["candidate"]
+        self.assertTrue(conflicting["unstable"])
+        self.assertFalse(conflicting["passed"])
 
     def test_perfect_and_imperfect_ties_and_partial_matrix(self):
         self.assertEqual(self.report()["verdict"], "perfect_baseline_tie")

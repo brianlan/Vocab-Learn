@@ -61,7 +61,7 @@ def summarize(trials, results, responses):
             hits = outcomes.count(label)
             row[variant] = {"matches": hits, "finished": len(outcomes),
                             "passed": hits >= 2 if len(outcomes) == 3 else None,
-                            "unstable": len(set(outcomes)) > 1}
+                            "unstable": len(set(outcomes) - {None}) > 1}
         before, after = row["baseline"], row["candidate"]
         if before["passed"] is None or after["passed"] is None:
             row["transition"] = "incomplete"

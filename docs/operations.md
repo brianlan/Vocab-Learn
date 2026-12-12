@@ -795,8 +795,10 @@ fallback models or replacement trials.
 
 The JSON printed to stdout contains anonymous IDs and aggregate evidence. It lists gains, regressions,
 drops from three hits to two, per-response instability, technical failures, interrupted trials and
-unrun IDs. Each fully observed response needs two exact label matches out of three. Timeout, transport
-and invalid judgments count as misses. The invalid-output category includes unassessable audio.
+unrun IDs. Each fully observed response needs two exact label matches out of three. Timeouts, transport
+failures and invalid judgments count as misses. Only disagreement between valid judgments marks a
+response unstable. Unassessable audio and feedback that cannot be encoded as UTF-8 count as
+`invalid_output`. The runner discards invalid feedback and continues with the next trial.
 Group counts include only pairs with both variants finished. Any unfinished trial makes the verdict
 `incomplete`. An `improved` verdict requires a net gain among the nine targeted responses, no decline
 in either target group and zero lost passes across all 24. A `perfect_baseline_tie` shows no observed
