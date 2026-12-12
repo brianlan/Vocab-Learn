@@ -15,8 +15,11 @@ from learning import lexical
 from learning.audio_prompts import assessment_payload
 
 
+SELECTION_FAILED = "Selection failed. Check the read-only source and authorized selectors."
+
+
 class SelectionError(Exception):
-    """An approved target has no unambiguous active example."""
+    """A selection failure safe to report without exposing private input."""
 
 
 def selector_hash(owner, word):
@@ -24,8 +27,12 @@ def selector_hash(owner, word):
 
 
 def select_tasks(database, selectors):
+    try:
+        uri = database.resolve().as_uri()
+    except (OSError, RuntimeError, ValueError):
+        raise SelectionError(SELECTION_FAILED) from None
     tasks = {}
-    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         for case, (owner, word) in selectors.items():
@@ -62,7 +69,7 @@ def select_tasks(database, selectors):
     return tasks
 
 
-if __name__ == "__main__":
+def main():
     if sys.stdout.isatty():
         sys.exit("Redirect the private selection to a protected file.")
     try:
@@ -71,5 +78,9 @@ if __name__ == "__main__":
     except SelectionError as error:
         sys.exit(str(error))
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
-        sys.exit("Selection failed. Check the read-only source and authorized selectors.")
+        sys.exit(SELECTION_FAILED)
     json.dump(selected, sys.stdout, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()

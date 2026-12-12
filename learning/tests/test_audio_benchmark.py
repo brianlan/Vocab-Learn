@@ -6,6 +6,7 @@ import sys
 import tempfile
 import wave
 from collections import Counter
+from io import StringIO
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -22,6 +23,18 @@ def write_tone(path, number):
 
 
 class SelectionTests(TestCase):
+    def test_cli_redacts_database_resolution_error(self):
+        with patch.dict("os.environ", DATABASE_PATH="sensitive.sqlite3"), \
+                patch.object(Path, "resolve", side_effect=RuntimeError("Loop at sensitive.sqlite3")) as resolve, \
+                patch("sys.stdin", StringIO("{}")), patch("sys.stdout", new_callable=StringIO) as stdout, \
+                patch("sys.stderr", new_callable=StringIO) as stderr, self.assertRaises(SystemExit) as error:
+            source.main()
+        resolve.assert_called_once_with()
+        self.assertEqual(error.exception.code,
+                         "Selection failed. Check the read-only source and authorized selectors.")
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(stderr.getvalue(), "")
+
     def test_only_selected_live_revision_and_effective_definition_are_read(self):
         with tempfile.TemporaryDirectory() as temp:
             database = Path(temp) / "cards.sqlite3"
@@ -204,6 +217,19 @@ class BenchmarkTests(TestCase):
         self.selection.write_text(json.dumps(self.records))
         self.assert_review_error("03: incomplete task.")
 
+    def test_cli_names_duplicate_primary_cases_without_the_targets(self):
+        key = self.key.read_text()
+        self.key.write_text(key.replace("term-11", "TERM-01"))
+        self.assert_review_error("Duplicate primary target for cases 01, 11.")
+        self.key.write_text(key.replace("term-01", "Straße").replace("term-02", "STRASSE")
+                            .replace("term-11", "TERM-03"))
+        self.assert_review_error("Duplicate primary target for cases 01, 02. "
+                                 "Duplicate primary target for cases 03, 11.")
+
+    def test_cli_reports_source_imbalance_separately(self):
+        self.key.write_text(self.key.read_text().replace(" | A |", " | B |", 1))
+        self.assert_review_error("Expected ten primary targets per source.")
+
     def test_cli_redacts_recording_read_error(self):
         read_bytes = Path.read_bytes
 
@@ -257,7 +283,7 @@ class BenchmarkTests(TestCase):
                     original.replace("partial", "unknown", 1), original.replace("spell", "unknown", 1),
                     original.replace("X-Y-Z | spell", "another | speak", 1),
                     original.replace("speak", "spell", 1), original.replace("spell", "speak", 1),
-                    original.replace("term-04", "other", 1), original.replace(" | A |", " | B |", 1),
+                    original.replace("term-04", "other", 1),
                     original + "\n| 24 | extra.wav |"):
             self.key.write_text(bad)
             with self.assertRaises(bench.InvalidBenchmark):

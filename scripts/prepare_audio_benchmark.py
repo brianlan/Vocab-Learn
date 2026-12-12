@@ -91,9 +91,15 @@ def read_key(root):
         raise InvalidBenchmark("Check the expected label counts in the private key.")
     if Counter(row["delivery"] for row in entries.values()) != DELIVERY_COUNTS:
         raise InvalidBenchmark("Check the delivery counts in the private key.")
-    if (Counter(entries[i]["source"] for i in PRIMARY) != {"A": 10, "B": 10}
-            or len({entries[i]["word"].casefold() for i in PRIMARY}) != 20):
-        raise InvalidBenchmark("Expected 20 distinct targets, ten per source.")
+    cases_by_target = {}
+    for case in PRIMARY:
+        cases_by_target.setdefault(entries[case]["word"].casefold(), []).append(case)
+    duplicates = [f"Duplicate primary target for cases {', '.join(cases)}."
+                  for cases in cases_by_target.values() if len(cases) > 1]
+    if duplicates:
+        raise InvalidBenchmark(" ".join(duplicates))
+    if Counter(entries[i]["source"] for i in PRIMARY) != {"A": 10, "B": 10}:
+        raise InvalidBenchmark("Expected ten primary targets per source.")
     return entries, older
 
 
