@@ -86,9 +86,9 @@ class BenchmarkTests(TestCase):
             first = {"17": "06", "18": "04", "19": "09", "24": "23"}.get(case, case)
             word = f"term-{first}"
             alias = "A" if int(first) <= 10 else "B"
-            answer = "X-Y-Z | spell" if n in (12, 16, 17, 18) else f"reply-{n} | speak"
-            expected = ("partial" if n in (9, 10, 13, 14) else
-                        "incorrect" if n in (15, 16, 18, 23) else "complete")
+            # Synthetic assignments deliberately independent of the private key.
+            answer = "X-Y-Z | spell" if n <= 4 else f"reply-{n} | speak"
+            expected = "partial" if n <= 4 else "incorrect" if n <= 8 else "complete"
             lines.append(f"| {case} | {answer} | {word} | {expected} | {alias} |")
             if first == case:
                 self.records[case] = {
@@ -126,6 +126,7 @@ class BenchmarkTests(TestCase):
         self.assertEqual(len(manifest["tasks"]), 20)
         self.assertEqual(Counter(row["expected"] for row in cases.values()),
                          {"complete": 16, "partial": 4, "incorrect": 4})
+        self.assertEqual(Counter(row["delivery"] for row in cases.values()), {"speak": 20, "spell": 4})
         self.assertEqual(Counter(row["provenance"] for row in cases.values()),
                          {"new_human": 19, "historical_human": 5})
         for group, ids in (("phonetic", ("01", "02", "03", "04", "05")),
@@ -148,9 +149,15 @@ class BenchmarkTests(TestCase):
         bench.prepare(self.root, "review")
         checksum = bench.digest((self.root / "review/manifest.json").read_bytes())
         key = self.key.read_text()
-        self.key.write_text(key.replace("reply-3 ", "different "))
-        with self.assertRaisesRegex(bench.InvalidBenchmark, "03"):
-            bench.prepare(self.root, "freeze", checksum)
+        for changed in (key.replace("reply-5 ", "different "),
+                        key.replace("term-05 | incorrect", "term-05 | partial")
+                           .replace("term-01 | partial", "term-01 | incorrect"),
+                        key.replace("reply-5 | speak", "X-Y-Z | spell")
+                           .replace("X-Y-Z | spell", "reply-5 | speak", 1)):
+            self.key.write_text(changed)
+            bench.read_key(self.root)  # Valid counts alone cannot identify a relabelled recording.
+            with self.assertRaisesRegex(bench.InvalidBenchmark, "0[15]: changed"):
+                bench.prepare(self.root, "freeze", checksum)
         self.key.write_text(key)
         saved = self.selection.read_bytes()
         self.records["06"]["revision"] = "f" * 64
@@ -162,6 +169,51 @@ class BenchmarkTests(TestCase):
         with self.assertRaisesRegex(bench.InvalidBenchmark, "10"):
             bench.prepare(self.root, "freeze", checksum)
         self.assertFalse((self.root / "frozen").exists())
+
+    def test_freeze_rejects_changed_source_with_identical_task_and_revision(self):
+        reviewed = bench.prepare(self.root, "review")
+        checksum = bench.digest((self.root / "review/manifest.json").read_bytes())
+        self.owners["A"] = "replacement"
+        (self.root / "owners.json").write_text(json.dumps(self.owners))
+        entries, _ = bench.read_key(self.root)
+        for case, selection in bench.selectors(self.root, entries).items():
+            self.records[case]["selector"] = source.selector_hash(*selection)
+        self.selection.write_text(json.dumps(self.records))
+        current = bench.read_tasks(self.root, entries)["01"]
+        original = reviewed["tasks"]["01"]
+        self.assertNotIn("selector", current["task"])
+        self.assertNotEqual(current["selector"], original["selector"])
+        self.assertEqual(current["task"], original["task"])
+        self.assertEqual(current["revision"], original["revision"])
+        with self.assertRaisesRegex(bench.InvalidBenchmark, "01: changed"):
+            bench.prepare(self.root, "freeze", checksum)
+        self.assertFalse((self.root / "frozen").exists())
+
+    def assert_review_error(self, message):
+        with patch.object(sys, "argv", ["prepare_audio_benchmark", "review", str(self.root)]), \
+                patch("os.umask"), patch("sys.stdout") as stdout, patch("sys.stderr") as stderr, \
+                self.assertRaises(SystemExit) as error:
+            bench.main()
+        self.assertEqual(error.exception.code, message)
+        stdout.write.assert_not_called()
+        stderr.write.assert_not_called()
+        self.assertFalse((self.root / "review").exists())
+
+    def test_cli_redacts_malformed_selection(self):
+        del self.records["03"]["task"]["explanation"]
+        self.selection.write_text(json.dumps(self.records))
+        self.assert_review_error("03: incomplete task.")
+
+    def test_cli_redacts_recording_read_error(self):
+        read_bytes = Path.read_bytes
+
+        def denied(path):
+            if path == self.incoming / "01.wav":
+                raise PermissionError(f"Private content at {path}")
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", denied):
+            self.assert_review_error("01: cannot access recording.")
 
     def test_missing_duplicate_and_unreadable_files_do_not_publish(self):
         first = self.incoming / "01.wav"
@@ -186,6 +238,9 @@ class BenchmarkTests(TestCase):
     def test_bad_labels_sources_and_spans_fail_before_decoding(self):
         original = self.key.read_text()
         for bad in (original.replace("partial", "complete", 1), original.replace("X-Y-Z", "XYZ", 1),
+                    original.replace("partial", "unknown", 1), original.replace("spell", "unknown", 1),
+                    original.replace("X-Y-Z | spell", "another | speak", 1),
+                    original.replace("speak", "spell", 1), original.replace("spell", "speak", 1),
                     original.replace("term-04", "other", 1), original.replace(" | A |", " | B |", 1),
                     original + "\n| 24 | extra.wav |"):
             self.key.write_text(bad)

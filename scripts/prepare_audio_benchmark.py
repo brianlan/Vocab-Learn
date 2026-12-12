@@ -10,6 +10,7 @@ import sys
 import tempfile
 import wave
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 from learning.audio_prompts import assessment_payload
@@ -19,9 +20,8 @@ from scripts.benchmark_sources import selector_hash
 IDS = tuple(f"{i:02}" for i in range(1, 25))
 SHARES = {"17": "06", "18": "04", "19": "09", "24": "23"}
 PRIMARY = tuple(i for i in IDS if i not in SHARES)
-SPELL = {"12", "16", "17", "18"}
-OUTCOMES = {"09": "partial", "10": "partial", "13": "partial", "14": "partial",
-            "15": "incorrect", "16": "incorrect", "18": "incorrect", "23": "incorrect"}
+LABEL_COUNTS = {"complete": 16, "partial": 4, "incorrect": 4}
+DELIVERY_COUNTS = {"speak": 20, "spell": 4}
 
 
 class InvalidBenchmark(Exception):
@@ -62,13 +62,15 @@ def read_key(root):
         case = fields[0]
         if case == "ID" or case.startswith("---"):
             continue
-        if case not in IDS or not all(fields):
+        if case not in IDS:
             raise InvalidBenchmark("Invalid case key row.")
+        if not all(fields):
+            raise InvalidBenchmark(f"{case}: incomplete case key row.")
         if len(fields) == 6 and case not in entries:
             _, response, delivery, target, expected, source = fields
-            if (source not in ("A", "B") or expected != OUTCOMES.get(case, "complete")
-                    or delivery != ("spell" if case in SPELL else "speak")
-                    or (case in SPELL and not re.fullmatch(r"[A-Z](?:-[A-Z])+", response))):
+            spelled = bool(re.fullmatch(r"[A-Z](?:-[A-Z])+", response))
+            if (source not in ("A", "B") or expected not in LABEL_COUNTS
+                    or delivery not in DELIVERY_COUNTS or spelled != (delivery == "spell")):
                 raise InvalidBenchmark(f"{case}: check source, label or delivery.")
             entries[case] = dict(response=response, delivery=delivery, word=target,
                                  expected=expected, source=source)
@@ -82,6 +84,10 @@ def read_key(root):
         first = entries[SHARES.get(case, case)]
         if any(entries[case][k] != first[k] for k in ("word", "source")):
             raise InvalidBenchmark(f"{case}: mismatched shared task.")
+    if Counter(row["expected"] for row in entries.values()) != LABEL_COUNTS:
+        raise InvalidBenchmark("Check the expected label counts in the private key.")
+    if Counter(row["delivery"] for row in entries.values()) != DELIVERY_COUNTS:
+        raise InvalidBenchmark("Check the delivery counts in the private key.")
     if (Counter(entries[i]["source"] for i in PRIMARY) != {"A": 10, "B": 10}
             or len({entries[i]["word"].casefold() for i in PRIMARY}) != 20):
         raise InvalidBenchmark("Expected 20 distinct targets, ten per source.")
@@ -117,17 +123,26 @@ def read_tasks(root, entries):
                 raise InvalidBenchmark(f"{case}: selected source does not match the case key.")
             task = assessment_payload(item["task"])
             text, focus, start = task["question_text"], task["native_highlight"], task["highlight_start"]
-        except (KeyError, TypeError):
+            if (task["direction"] != "production" or task["native_language"] != "Chinese"
+                    or task["target_language"] != "English" or task["language"] != "English"
+                    or task["word"] != entries[case]["word"] or not task["explanation"].strip()
+                    or type(start) is not int or start < 0 or not focus.strip()
+                    or text[start:start + len(focus)] != focus
+                    or not re.fullmatch("[0-9a-f]{64}", item["revision"])):
+                raise InvalidBenchmark(f"{case}: task or highlight mismatch.")
+        except (KeyError, TypeError, AttributeError):
             raise InvalidBenchmark(f"{case}: incomplete task.") from None
-        if (task["direction"] != "production" or task["native_language"] != "Chinese"
-                or task["target_language"] != "English" or task["language"] != "English"
-                or task["word"] != entries[case]["word"] or not task["explanation"].strip()
-                or type(start) is not int or start < 0 or not focus.strip()
-                or text[start:start + len(focus)] != focus
-                or not re.fullmatch("[0-9a-f]{64}", item["revision"])):
-            raise InvalidBenchmark(f"{case}: task or highlight mismatch.")
-        tasks[case] = {"task": task, "revision": item["revision"], "sha256": digest(encode(task))}
+        tasks[case] = {"task": task, "revision": item["revision"], "selector": item["selector"],
+                       "sha256": digest(encode(task))}
     return tasks
+
+
+@contextmanager
+def recording_access(case):
+    try:
+        yield
+    except OSError:
+        raise InvalidBenchmark(f"{case}: cannot access recording.") from None
 
 
 def recordings(root, older):
@@ -144,11 +159,16 @@ def recordings(root, older):
         files[case] = path
     for case, relative in older.items():
         path = root.parent / relative
-        if (Path(relative).is_absolute() or not path.resolve().is_relative_to(root.parent)
-                or path.suffix.lower() != ".wav"):
-            raise InvalidBenchmark(f"{case}: invalid historical recording path.")
+        with recording_access(case):
+            if (Path(relative).is_absolute() or not path.resolve().is_relative_to(root.parent)
+                    or path.suffix.lower() != ".wav"):
+                raise InvalidBenchmark(f"{case}: invalid historical recording path.")
         files[case] = path
-    missing = [i for i in IDS if i not in files or not files[i].is_file() or files[i].is_symlink()]
+    missing = []
+    for case in IDS:
+        with recording_access(case):
+            if case not in files or not files[case].is_file() or files[case].is_symlink():
+                missing.append(case)
     if missing:
         raise InvalidBenchmark("Missing or invalid recordings for " + ", ".join(missing))
     return files
@@ -183,15 +203,16 @@ def build_manifest(root, output):
     responses, seen = {}, {}
     for case in IDS:
         path = files[case]
-        if path.stat().st_size > 50 * 1024 * 1024:
-            raise InvalidBenchmark(f"{case}: oversized recording.")
-        source = path.read_bytes()
-        wav = normalize(case, source, output)
-        checksum = digest(wav)
-        if checksum in seen:
-            raise InvalidBenchmark(f"{case}: duplicates audio for {seen[checksum]}.")
-        seen[checksum] = case
-        (output / f"{case}.wav").write_bytes(wav)
+        with recording_access(case):
+            if path.stat().st_size > 50 * 1024 * 1024:
+                raise InvalidBenchmark(f"{case}: oversized recording.")
+            source = path.read_bytes()
+            wav = normalize(case, source, output)
+            checksum = digest(wav)
+            if checksum in seen:
+                raise InvalidBenchmark(f"{case}: duplicates audio for {seen[checksum]}.")
+            seen[checksum] = case
+            (output / f"{case}.wav").write_bytes(wav)
         responses[case] = {
             **entries[case], "task_id": SHARES.get(case, case), "group": group(case),
             "provenance": "historical_human" if case in older else "new_human",
@@ -230,10 +251,11 @@ def prepare(root, action, reviewed=None):
     for case, row in current["responses"].items():
         task_id = row["task_id"]
         wav = folder / f"{case}.wav"
-        if (row != expected["responses"].get(case)
-                or current["tasks"][task_id] != expected["tasks"].get(task_id)
-                or not wav.is_file() or wav.is_symlink() or digest(wav.read_bytes()) != row["wav_sha256"]):
-            raise InvalidBenchmark(f"{case}: changed task, label or recording.")
+        with recording_access(case):
+            if (row != expected["responses"].get(case)
+                    or current["tasks"][task_id] != expected["tasks"].get(task_id)
+                    or not wav.is_file() or wav.is_symlink() or digest(wav.read_bytes()) != row["wav_sha256"]):
+                raise InvalidBenchmark(f"{case}: changed task, label or recording.")
     if encode(current) != raw:
         raise InvalidBenchmark("Reviewed manifest does not match inputs.")
     if action == "freeze":
@@ -253,13 +275,13 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        root = private_directory(args.directory)
         if args.action == "selectors":
+            root = private_directory(args.directory)
             if sys.stdout.isatty():
                 raise InvalidBenchmark("Pipe selectors directly to the read-only selection command.")
             json.dump(selectors(root, read_key(root)[0]), sys.stdout)
             return
-        prepare(root, args.action, args.reviewed)
+        prepare(args.directory, args.action, args.reviewed)
     except InvalidBenchmark as error:
         sys.exit(str(error))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

@@ -671,7 +671,9 @@ for each new benchmark. Set `umask 077` before writing any private file.
 
 The ten distinct targets per source include four paired tasks. IDs 04/18, 06/17, 09/19 and 23/24 share the
 same source and target within each pair. The five phonetic cases are 01–05. The four word-class cases are
-06–08 and 17. The other 15 are controls. The response labels are fixed before evaluation.
+06–08 and 17. The other 15 are controls. Only the approved private key assigns labels and delivery
+modes to individual responses. Preparation checks the totals of 16 complete, 4 partial and 4 incorrect
+responses, with 20 spoken and 4 spelled answers.
 
 #### Read-only task selection
 
@@ -704,8 +706,9 @@ python -m scripts.prepare_audio_benchmark review "$BENCHMARK_DIR"
 
 Inspect `review/manifest.json` privately. Compare each definition, cue, selected position and sense with
 the approved task. Listen to all 24 normalized WAVs, including the historical clips. Check their human
-provenance against the source records, including deliberate errors and spelled answers. Only a reviewer
-can establish that a recording matches its label. Generated test audio cannot establish benchmark readiness.
+provenance against the source records, including deliberate errors and spelled answers. Confirm each
+delivery mode and expected label by listening before freezing. Neither aggregate counts nor automatic
+transcription can establish that a recording matches its label.
 Keep the SHA-256 of the reviewed manifest in the private environment as `REVIEWED_SHA256`.
 
 Repeat the read-only selection before freezing to detect rotation or source edits. The offline commands
@@ -720,9 +723,10 @@ python -m scripts.prepare_audio_benchmark verify "$BENCHMARK_DIR"
 A successful freeze promotes the complete review directory to `frozen/` without overwriting a previous freeze.
 It contains 24 mono 16 kHz PCM WAVs, `manifest.json` and `manifest.sha256`. Retain the original inputs and
 the FFmpeg version for repeat verification. The manifest stores each task once, keyed by its first response ID.
-Only the projected `task` object and corresponding WAV are grading inputs. Response labels and provenance
-remain private evaluation metadata. Public evidence may report aggregate counts and readiness.
-Expect 20 tasks and 24 responses with 16 complete, 4 partial and 4 incorrect labels.
+Each task entry also retains a digest of the authorized owner and target. A change to that binding
+invalidates the review even if the revision and visible fields still match. Only the projected `task`
+object and corresponding WAV are grading inputs. The digest, revision, labels, delivery modes and
+provenance remain private evaluation metadata. Public evidence may report aggregate counts and readiness.
 
 Run the offline checks with
 `python manage.py test learning.tests.test_audio_benchmark learning.tests.test_audio_probe learning.tests.test_providers --noinput`.
